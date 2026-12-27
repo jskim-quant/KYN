@@ -1,0 +1,78 @@
+export interface Member {
+  id: string; name: string; birth_year: number; sex: 'M' | 'F'; spouse_id: string | null; parent_ids: string[];
+  tax_residency: string; nationality: string; cash: number; net_income: number; taxable_income: number;
+  living_expense: number; marriage_year: number | null;
+}
+export interface Holding {
+  owner_id: string; share: number; acquisition_cost: number; acquisition_year: number; loan: number; deposit: number;
+}
+export type AssetKind = 'land' | 'commercial' | 'home' | 'financial';
+export interface PriceModel { kind: 'gbm' | 'jump' | 'mean_reverting'; mu: number; sigma: number; [k: string]: number | string }
+export interface Asset {
+  id: string; name: string; kind: AssetKind; market_value: number; tax_value: number | null; holdings: Holding[];
+  annual_rent: number; annual_expense: number; annual_holding_tax: number | null; loan_rate: number;
+  non_business_land: boolean; no_sale: boolean; no_transfer: boolean; price: PriceModel; [k: string]: unknown;
+}
+export interface Assumptions { base_year: number; horizon: number; discount_rate: number; [k: string]: unknown }
+export interface Family {
+  name: string; members: Member[]; assets: Asset[]; prior_gifts: { donor_id: string; donee_id: string; year: number; amount: number }[];
+  family_loans: { lender_id: string; borrower_id: string; principal: number }[]; assumptions: Assumptions; synthetic: boolean;
+}
+
+export interface Metrics {
+  wealth_mean: number; wealth_se: number; wealth: Record<'p5' | 'p25' | 'p50' | 'p75' | 'p95', number>;
+  tax_pv: number; tax_pv_se: number; tax_nominal: number; tax_by_type: Record<string, number>; cost: number;
+  es95: number; var95: number; max_gap: number; max_gap_p95: number; p_shortfall: number; p_forced_sale: number;
+  wealth_vs_hold: number; wealth_vs_hold_se: number; tax_vs_hold: number; tax_vs_hold_se: number; p_better_than_hold: number;
+}
+export interface Finding { level: 'reject' | 'expert_review' | 'info'; code: string; message: string; law: string }
+export interface PlanRow {
+  id: string; code: string; name: string; status: 'beneficial' | 'not_beneficial' | 'benchmark' | 'rejected';
+  needs_expert: boolean; findings: Finding[]; metrics: Metrics;
+  steps: { year: number; text: string; trigger: string | null }[];
+  config: { spouse_share: string; installment: boolean; bridge_loan: boolean };
+}
+export interface Transaction {
+  kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
+  fraction?: number; market_value?: number; tax_value?: number; debt?: number; cash?: number; gift_tax?: number; cgt?: number;
+  acquisition_tax?: number; cost?: number; family_loan?: number;
+}
+export interface Detail {
+  fan: { year: number; p5: number; p25: number; p50: number; p75: number; p95: number; mean: number }[];
+  tax_by_year: { year: number; tax: number }[]; cash: { year: number; cash: number }[];
+  shortfall_by_year: { year: number; p: number }[];
+  ownership_end: Record<string, Record<string, number>>; transactions: Transaction[];
+}
+export interface RuleRow {
+  rule_id: string; version: number; law: string; article: string; effective_from: string; effective_to: string | null;
+  status: 'official_verified' | 'secondary_checked' | 'pending_review'; source_url: string | null; note: string;
+}
+export interface Analysis {
+  meta: {
+    engine_version: string; generated_at: string; scenario_id: string; rule_version: string; rules_as_of: string; law_mode: string;
+    paths: number; evaluations: number; pruned: Record<string, number>; tax_tolerance: number; professional_review: string; synthetic: boolean;
+  };
+  family: Family;
+  balance_sheet: { members: Record<string, number | string>[]; consolidated: Record<string, number> };
+  names: Record<string, string>; benchmark_id: string;
+  recommendations: { slot: string; title: string; plan_id: string | null; verdict: string }[];
+  plans: PlanRow[]; pareto: string[]; detail: Record<string, Detail>;
+  robustness: { case: string; wealth_vs_hold: number; se: number; tax_vs_hold: number }[];
+  sequence: { order: string[]; is_current: boolean; tax_pv: number; wealth: number }[];
+  rules: RuleRow[]; input_warnings: string[]; limitations: string[];
+}
+export interface StoppingResult {
+  cost_gift_now: number; cost_never_gift: number; cost_optimal: number; saving_vs_now: number; saving_vs_never: number;
+  gift_now_is_optimal: boolean; lsmc_check: number; p_gift_exercised: number; expected_year: number | null;
+  rule: { t: number; year: number; gift_if_ratio_from: number | null; gift_if_ratio_to: number | null; always: boolean; never: boolean; exercise_probability: number }[];
+  limits: string[];
+}
+export interface CorpRow {
+  id: string; name: string; sources: Record<string, number>; roe: number | null; irr_mean: number; irr_p5: number; irr_p95: number;
+  npv: number; dscr_min: number | null; p_dscr_below_1: number | null; p_insolvent: number; p_loss: number; tax_pv: number;
+  family_wealth_end: number; next_generation_end: number; ltv0: number; wacc: number | null; warnings: string[];
+}
+export interface CorpResult {
+  structures: CorpRow[]; best_corporate: string; best_personal: string; corporate_advantage: number; corporate_is_better: boolean;
+  breakeven_growth: number | null; note: string;
+}

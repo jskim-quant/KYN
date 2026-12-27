@@ -10,6 +10,7 @@ const NAV = [
   { href: '/dashboard/assets',    label: '자산 목록' },
   { href: '/dashboard/tax',       label: '세금 분석' },
   { href: '/dashboard/plan',      label: '전략 수립', group: ['/dashboard/plan', '/dashboard/scenarios', '/dashboard/strategy'] },
+  { href: '/dashboard/succession', label: '승계 엔진' },
   { href: '/dashboard/engine-v2', label: '정량 엔진(베타)' },
   { href: '/dashboard/settings',  label: '설정' },
 ];
