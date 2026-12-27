@@ -72,7 +72,7 @@ class CapitalMixin:
         if not amount.any():
             return amount
         if e >= self.nm:
-            t = self._corp_tax(e, amount * (1 - exempt_rate))
+            t = self._corp_more(e, amount * (1 - exempt_rate))
             self._pay_tax(e, "corporate", t)
             return t
         f = lambda x: tax.financial_income_tax(x, self.ti_y[e], self.p)

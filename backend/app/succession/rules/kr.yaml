@@ -90,9 +90,9 @@
   law_name: 상속세 및 증여세법
   article_number: "제30조"
   effective_from: 2000-01-01
-  source_url: null
-  validation_status: pending_review
-  note: 1년 이내 100%, 이후 1년마다 10%p 감소.
+  source_url: https://albup.co.kr/page/interpretation_detail.php?com_idx=274
+  validation_status: secondary_checked
+  note: 1년 이내 100%, 이후 1년마다 10%p 감소. 국세청 유권해석에 실린 조문 표와 대조. 2020년부터 재상속 재산에서 전의 상속세 상당액을 빼지 않는다.
   parameters: {first_year: 1.0, step: 0.10, years: 10}
 
 - rule_id: installment
@@ -112,6 +112,7 @@
   effective_from: 2004-01-01
   source_url: https://taxly.kr/qna/144016-교환거래시-저가양수-고가양도-동시발생
   validation_status: secondary_checked
+  note: 같은 사람끼리 1년 안에 되풀이한 거래는 이익을 합쳐 기준금액을 따진다(시행령 제32조의4). 엔진은 같은 해 거래를 합친다.
   parameters: {ratio: 0.30, amount: 300000000}
 
 - rule_id: free_loan
@@ -186,7 +187,7 @@
 - rule_id: capital_gains
   tax_type: cgt
   law_name: 소득세법
-  article_number: "제95조, 제103조, 제104조"
+  article_number: "제95조, 제103조, 제104조(제5항 합산과 비교과세)"
   effective_from: 2023-01-01
   source_url: https://www.watax.kr/3b56b0d2-2682-81f9-b43d-f41a8ac363a7
   validation_status: secondary_checked
@@ -377,9 +378,9 @@
   law_name: 지방세법
   article_number: "제28조 제1항 제6호"
   effective_from: 2010-01-01
-  source_url: null
-  validation_status: pending_review
-  note: 자본금 증가 등록면허세 0.4%와 지방교육세. 대도시 3배 중과는 미반영.
+  source_url: https://korea.legal/블로그/회사등기/증자-감자/법인설립-증자-등록면허세-3배-중과와-예외/
+  validation_status: secondary_checked
+  note: 자본금 증가분의 0.4%와 지방교육세 20%. 대법원 판결과 조세심판 결정에 인용된 조문으로 교차 확인. 엔진은 납입금 전체에 매겨 실제보다 많을 수 있다. 대도시 3배 중과와 최저세액은 미반영.
   parameters: {rate: 0.0048}
 
 - rule_id: filing_deadlines

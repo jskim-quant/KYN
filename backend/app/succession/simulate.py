@@ -252,6 +252,9 @@ class Simulator(CapitalMixin):
         self.flow: dict[str, np.ndarray] = {}
         self.steps: list[dict] = []  # explain일 때 세금 계산 과정
         self.calc: dict = {}
+        self.year_gain: dict = {}   # 올해 (사람, 종류)마다 이미 판 것. 같은 해 양도는 합산해서 누진한다
+        self.pending: dict = {}     # 계산만 하고 아직 실행하지 않은 양도
+        self.low_price: list = []   # (파는 사람, 사는 사람, 연차, 시가, 대가, 이미 과세한 이익)
         self.cash_by = np.zeros((self.T + 1, self.E))
         self.gifts: list[Gift] = []
         self.done = [np.zeros(N, bool) for _ in plan.actions]
@@ -362,6 +365,8 @@ class Simulator(CapitalMixin):
 
     def _pay_tax(self, e: int, kind: str, amount: np.ndarray, installment: str | None = None):
         self._book(kind, amount)
+        if kind in {"cgt", "corporate"}:
+            self._commit(e, amount)
         now = amount
         if installment and self.plan.installment:
             r = self.p["installment"]
@@ -479,28 +484,62 @@ class Simulator(CapitalMixin):
     def _corp_tax(self, c: int, income: np.ndarray) -> np.ndarray:
         return tax.corporate_tax(income, self.p, self.small[c - self.nm])
 
+    def _corp_more(self, c: int, income: np.ndarray) -> np.ndarray:
+        """올해 이미 생긴 법인 소득 위에 얹은 소득의 추가 법인세."""
+        old = self.year_gain.get(c, np.zeros(self.N))
+        self.pending[c] = old + income
+        return self._corp_tax(c, old + income) - self._corp_tax(c, old)
+
+    def _commit(self, i: int, amount: np.ndarray):
+        """세금을 실제로 낸 경로만 올해 양도로 적는다."""
+        new = self.pending.pop(i, None)
+        if new is None:
+            return
+        done = np.asarray(amount) > 0
+        if i >= self.nm:
+            self.year_gain[i] = np.where(done, new, self.year_gain.get(i, 0.0))
+        else:
+            key, state = new
+            self.year_gain[key] = tax.pick_gains(done, state, self.year_gain.get(key))
+
     def _cgt(self, a: int, i: int, q: np.ndarray, unit_price: np.ndarray, cost: np.ndarray | float = 0.0):
         """i가 q 단위를 unit_price에 양도할 때의 양도세(법인은 모든 자산에 법인세)."""
         if i >= self.nm:
             gain = np.maximum(q * (unit_price - self.basis[a, i]) - cost, 0)
             extra = self.p["non_business_land"]["corporate_surcharge"] * 1.1 if a < self.nk and self.nbl[a] else 0
-            return self._corp_tax(i, gain) + gain * extra
+            return self._corp_more(i, gain) + gain * extra
         if a < self.nk and not self.re[a]:
             return np.zeros(self.N)
         if a >= self.nk:
-            f = lambda b, y: tax.share_transfer_tax(q * (unit_price - b) - cost, self.t - y, self.p, self.sme[a - self.nk])
+            f = lambda b, y, s, u: tax.share_transfer_tax(q * (unit_price - b) - cost, self.t - y, self.p, self.sme[a - self.nk], s, u)
         else:
-            self.calc = {}
             if self.home[a]:
                 n, x = self._homes(i), self.fam.assets[a]
-                f = lambda b, y: tax.home_gains_tax(q * (unit_price - b) - cost, unit_price, q, self.t - y, self._resided(a, i), n,
-                                                    x.regulated_area, self.p, self.calc if self.explain else None)
+                f = lambda b, y, s, u: tax.home_gains_tax(q * (unit_price - b) - cost, unit_price, q, self.t - y, self._resided(a, i), n,
+                                                    x.regulated_area, self.p, s, u)
             else:
-                f = lambda b, y: tax.capital_gains_tax(q * (unit_price - b) - cost, self.t - y, self.p,
-                                                       land_non_business=self.nbl[a], steps=self.calc if self.explain else None)
-        normal = f(self.basis[a, i], self.acq[a, i])
+                f = lambda b, y, s, u: tax.capital_gains_tax(q * (unit_price - b) - cost, self.t - y, self.p,
+                                                       land_non_business=self.nbl[a], steps=s, basic_used=u)
+        key = (i, "share" if a >= self.nk else "estate")
+        old = self.year_gain.get(key)
+        used = old["basic"] if old else 0.0
+
+        def run(b, y):
+            s: dict = {}
+            f(b, y, s, used)
+            return (s, *tax.stack_gains(old, s, self.p, a >= self.nk))
+        s, out, state = run(self.basis[a, i], self.acq[a, i])
         within = self.t - self.gift_t[a, i] < self._carry_years(a)
-        return np.where(within, np.maximum(normal, f(self.cbasis[a, i], self.cacq[a, i])), normal)
+        if within.any():
+            s2, out2, state2 = run(self.cbasis[a, i], self.cacq[a, i])
+            pick = within & (out2 > out)
+            out, state = np.where(pick, out2, out), tax.pick_gains(pick, state2, state)
+            s = s2 if pick.mean() > .5 else s
+        self.pending[i] = (key, state)
+        if self.explain and a < self.nk:
+            self.calc = {k: s[k] for k in ("gain", "exempt", "relief", "basic", "base", "surcharge")} | {
+                "prior_base": old["total"] if old else 0.0, "prior_tax": old["paid"] if old else 0.0, "tax": out}
+        return out
 
     def _securities_tax(self, a: int, price: np.ndarray) -> np.ndarray:
         return price * self.p["share_transfer"]["securities_tax"] if a >= self.nk else np.zeros(self.N)
@@ -582,6 +621,7 @@ class Simulator(CapitalMixin):
             usable = np.minimum(self.nol[c], np.maximum(base, 0))
             self.nol[c] += np.maximum(-base, 0) - usable
             ctax = self._corp_tax(c, base - usable)
+            self.year_gain[c] = np.maximum(base - usable, 0)
             net = inc - ctax
             div = np.clip(net * self.plan.dividend_payout, 0, np.maximum(self.cash[c] + net - a.cash_reserve, 0))
             self.earn[c] = np.stack([net, self.earn[c, 0], self.earn[c, 1]])
@@ -792,6 +832,7 @@ class Simulator(CapitalMixin):
         self.dep[a, i] -= dep
         self.cash[i] += net
         self._book("corporate" if i >= self.nm else "cgt", t)
+        self._commit(i, t)
         self.cost = self.cost + cost
 
     def _do_sell(self, act: Action, i: int, mask):
@@ -816,7 +857,11 @@ class Simulator(CapitalMixin):
         price = market * act.price_ratio
         debt = loan + dep
         unfair = tax.is_unfair_price(market, price, self.p) & mask
-        deemed = tax.deemed_low_price_gift(market, price, self.p) * mask if b < self.nm else np.zeros(self.N)
+        deemed = np.zeros(self.N)
+        if b < self.nm:  # 같은 사람끼리 1년 안에 싸게 넘긴 거래는 이익을 합쳐 기준금액을 따진다 (상증세법 시행령 제32조의4)
+            before = [x for x in self.low_price if x[:3] == (s, b, self.t)]
+            whole = tax.deemed_low_price_gift(market + sum(x[3] for x in before), price + sum(x[4] for x in before), self.p)
+            deemed = np.maximum(whole - sum(x[5] for x in before), 0) * mask
         acq = self._acq_tax(a, 0 * price, np.where(unfair, market, price), self.mv(a), b >= self.nm)
         due = price - debt
         own = self.cash[b].copy()
@@ -831,6 +876,8 @@ class Simulator(CapitalMixin):
         cash = np.minimum(due, np.minimum(afford, act.amount) if act.vendor_loan and act.amount else afford)
         t = self._cgt(a, s, q, np.where(unfair, self.tv(a), self.tv(a) * act.price_ratio))
         gtax = self._gift_tax(s, b, deemed, self.t, True) if deemed.any() else np.zeros(self.N)
+        if act.price_ratio < 1:
+            self.low_price.append((s, b, self.t, market, price, deemed))
         unit = np.divide(price + deemed, q, out=np.zeros(self.N), where=q > 0)
         self._move(a, s, b, q, unit, self.t)
         self._shift_debt(a, s, b, loan, dep)
@@ -1245,6 +1292,7 @@ class Simulator(CapitalMixin):
         last = min(max((a.trigger.until if a.trigger else a.year for a in plan.actions), default=0), self.T)
         for t in range(self.T + 1):
             self.t = t
+            self.year_gain, self.pending = {}, {}
             if t:
                 self._flows()
                 if self.a.credit:

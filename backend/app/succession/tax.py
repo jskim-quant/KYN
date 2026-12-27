@@ -39,7 +39,8 @@ def income_tax(base: Array, p: dict, extra: float = 0.0) -> Array:
     return progressive(base, b["lower"], b["rate"], extra) * (1 + b["local_rate"])
 
 
-def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_business: bool, steps: dict | None = None) -> Array:
+def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_business: bool, steps: dict | None = None,
+                      basic_used: Array = 0.0) -> Array:
     """토지·건물(주택 제외) 양도소득세 + 지방소득세. 주택은 home_gains_tax가 맡는다."""
     c, nb = p["capital_gains"], p["non_business_land"]
     gain = np.maximum(np.asarray(gain, float), 0.0)
@@ -50,18 +51,19 @@ def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_busin
         extra = nb["surcharge"]
         if not nb["ltd_allowed"]:
             ltd = np.zeros_like(ltd)
-    base = np.maximum(gain * (1 - ltd) - c["basic_deduction"], 0.0)
+    basic = np.maximum(c["basic_deduction"] - np.asarray(basic_used), 0.0)
+    base = np.maximum(gain * (1 - ltd) - basic, 0.0)
     general = income_tax(base, p, extra)
     local = 1 + p["income_brackets"]["local_rate"]
     short = np.where(years < 1, c["under_1y"], np.where(years < 2, c["under_2y"], 0.0)) * base * local
     out = np.maximum(general, short)
     if steps is not None:
-        steps.update(gain=gain, exempt=0.0, relief=gain * ltd, basic=c["basic_deduction"], base=base, surcharge=extra, tax=out)
+        steps.update(gain=gain, exempt=0.0, relief=gain * ltd, basic=basic, base=base, surcharge=extra, tax=out, short=short > general)
     return out
 
 
 def home_gains_tax(gain: Array, price: Array, part: Array, held: Array, resided: Array, homes: Array, regulated: bool, p: dict,
-                   steps: dict | None = None) -> Array:
+                   steps: dict | None = None, basic_used: Array = 0.0) -> Array:
     """주택 양도소득세 + 지방소득세. price는 주택 전체 가격, part는 파는 지분, homes는 1세대의 주택 수."""
     h = p["housing_cgt"]
     gain, price = np.maximum(np.asarray(gain, float), 0.0), np.maximum(np.asarray(price, float), 1.0)
@@ -78,13 +80,14 @@ def home_gains_tax(gain: Array, price: Array, part: Array, held: Array, resided:
         relief = np.minimum(relief, h["relief_cap"] * np.asarray(part, float))
     relief = np.where(extra > 0, 0.0, relief)
     basic = np.where(free & (r >= h["long_years"]) & (price <= h["long_price"]), h["long_deduction"], p["capital_gains"]["basic_deduction"])
+    basic = np.maximum(basic - np.asarray(basic_used), 0.0)
     base = np.maximum(taxable - relief - basic, 0.0)
     b = p["income_brackets"]
     general = progressive(base, b["lower"], b["rate"]) + base * extra
     short = np.where(y < 1, h["under_1y"], np.where(y < 2, h["under_2y"], 0.0)) * base
     out = np.maximum(general, short) * (1 + b["local_rate"])
     if steps is not None:
-        steps.update(gain=gain, exempt=gain - taxable, relief=relief, basic=basic, base=base, surcharge=extra, tax=out)
+        steps.update(gain=gain, exempt=gain - taxable, relief=relief, basic=basic, base=base, surcharge=extra, tax=out, short=short > general)
     return out
 
 
@@ -183,14 +186,45 @@ def share_tax_value(nav: Array, earnings: Array, re_ratio: Array, age: Array, p:
     return np.where(heavy_assets | (age < v["nav_only_age"]), nav, mixed)
 
 
-def share_transfer_tax(gain: Array, held_years: Array, p: dict, sme: bool = True) -> Array:
+def share_transfer_tax(gain: Array, held_years: Array, p: dict, sme: bool = True, steps: dict | None = None,
+                       basic_used: Array = 0.0) -> Array:
     """대주주가 가족에게 비상장주식을 넘길 때의 양도소득세 + 지방소득세."""
     r = p["share_transfer"]
-    base = np.maximum(np.asarray(gain, float) - p["capital_gains"]["basic_deduction"], 0.0)
+    basic = np.maximum(p["capital_gains"]["basic_deduction"] - np.asarray(basic_used), 0.0)
+    base = np.maximum(np.asarray(gain, float) - basic, 0.0)
     t = progressive(base, r["lower"], r["rate"])
-    if not sme:
-        t = np.where(np.asarray(held_years) < 1, base * r["short_non_sme"], t)
-    return t * (1 + p["income_brackets"]["local_rate"])
+    short = np.zeros(np.shape(t), bool) if sme else np.broadcast_to(np.asarray(held_years) < 1, np.shape(t))
+    out = np.where(short, base * r["short_non_sme"], t) * (1 + p["income_brackets"]["local_rate"])
+    if steps is not None:
+        steps.update(gain=np.maximum(gain, 0), exempt=0.0, relief=0.0, basic=basic, base=base, surcharge=0.0, tax=out, short=short)
+    return out
+
+
+def stack_gains(old: dict | None, s: dict, p: dict, shares: bool = False) -> tuple[Array, dict]:
+    """같은 해에 먼저 판 것과 합산한 추가 세액 (소득세법 제104조 제5항). (이번에 더 낼 세금, 합산 뒤 상태)
+
+    합산 과세표준에 기본세율을 적용한 세액과, 같은 세율을 쓰는 자산끼리 묶어 계산한 세액의 합계 중 큰 쪽이 그해 세금이다.
+    """
+    t, local = p["share_transfer"] if shares else p["income_brackets"], 1 + p["income_brackets"]["local_rate"]
+    zero = np.zeros(np.shape(s["tax"]))
+    old = old or {"groups": {}, "total": zero, "short": zero, "basic": zero, "paid": zero}
+    short, extra = np.broadcast_to(s["short"], zero.shape), np.broadcast_to(np.asarray(s["surcharge"], float), zero.shape)
+    groups = dict(old["groups"])
+    for x in np.unique(extra):
+        groups[float(x)] = groups.get(float(x), zero) + np.where((extra == x) & ~short, s["base"], 0.0)
+    total, brief = old["total"] + s["base"], old["short"] + np.where(short, s["tax"], 0.0)
+    each = sum(((progressive(b, t["lower"], t["rate"]) + b * x) * local for x, b in groups.items()), zero) + brief
+    due = np.maximum(progressive(total, t["lower"], t["rate"]) * local, each)
+    used = old["basic"] + np.minimum(np.broadcast_to(s["basic"], zero.shape), np.maximum(s["gain"] - s["exempt"] - s["relief"], 0))
+    return np.maximum(due - old["paid"], 0.0), {"groups": groups, "total": total, "short": brief, "basic": used, "paid": np.maximum(due, old["paid"])}
+
+
+def pick_gains(mask: Array, a: dict, b: dict | None) -> dict:
+    """mask인 경로는 a, 아니면 b의 상태."""
+    zero = np.zeros(np.shape(a["total"]))
+    b = b or {"groups": {}, "total": zero, "short": zero, "basic": zero, "paid": zero}
+    out = {k: np.where(mask, a[k], b[k]) for k in ("total", "short", "basic", "paid")}
+    return out | {"groups": {x: np.where(mask, a["groups"].get(x, zero), b["groups"].get(x, zero)) for x in {*a["groups"], *b["groups"]}}}
 
 
 def dividend_exclusion(share: Array, p: dict) -> Array:

@@ -28,6 +28,7 @@ export function taxLines(kind: string, r: Record<string, number>): Line[] {
   } else {
     add('판 가격에서 산 가격과 비용을 뺀 이익', r.gain); add('1주택 비과세', r.exempt, '소득세법 제89조', true); add('오래 가지고 있거나 산 데 대한 공제', r.relief, '제95조', true);
     add('기본공제', r.basic, '제103조', true); total('세금을 매기는 금액 (과세표준)', r.base);
+    add('같은 해에 먼저 판 것과 합산 (과세표준)', r.prior_base, '제104조 제5항');
     if (r.surcharge > 0) out.push({ label: '더 붙는 세율', value: `${rate(r.surcharge)}p`, law: '제104조' });
     total('낼 양도세 (지방소득세 포함)', r.tax);
   }
