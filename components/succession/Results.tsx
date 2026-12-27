@@ -39,6 +39,12 @@ export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
         </section>
       )}
 
+      {(plan.config.invest_weight ?? 1) < 1 || (plan.config.dividend_payout ?? 0) > 0 ? <section className={s.section}>
+        <h2>돈은 이렇게 굴리는 것으로 봤어요</h2>
+        <ul className={s.list}>{(plan.config.invest_weight ?? 1) < 1 && <li>투자하는 돈의 {pct(plan.config.invest_weight)}만 주식 같은 위험자산에 넣고 나머지는 예금 이자로 굴려요. 해마다 이 비중을 맞춰요.</li>}
+          {(plan.config.dividend_payout ?? 0) > 0 && r.detail[plan.id]?.transactions.some((t) => t.kind === 'contribution') && <li>법인은 해마다 순이익의 {pct(plan.config.dividend_payout)}를 배당해요.</li>}</ul>
+      </section> : null}
+
       <Funding r={r} plan={plan} />
 
       {atDeath(plan.config).length > 0 && <section className={s.section}>

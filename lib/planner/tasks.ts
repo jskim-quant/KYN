@@ -18,6 +18,7 @@ const PREPARE: Record<string, string[]> = {
   capital_reduction: ['비상장주식 평가서', '주주총회 특별결의', '채권자 보호 공고'],
   merge: ['두 법인의 주식 평가서', '합병계약서와 주주총회 특별결의', '채권자 보호 공고', '적격합병 요건 검토서'],
   borrow: ['담보대출 약정서', '이자 상환 계획'],
+  repay: ['대출 상환 확인서', '근저당 말소 또는 감액 등기'],
   invest: ['투자 원칙과 계좌'],
 };
 
@@ -51,7 +52,7 @@ export function dues(t: Transaction, names: Record<string, string>, f: Filing, d
 
 const VERB: Record<string, string> = {
   gift_asset: '증여', burdened_gift: '빚과 함께 증여', gift_cash: '현금 증여', sell: '매각', related_sale: '매매', exchange: '교환', family_loan: '빌려주기', contribution: '출자',
-  capital_increase: '증자 납입', contribute: '현물출자', capital_reduction: '주식 소각', merge: '합병', borrow: '담보대출', invest: '금융투자',
+  capital_increase: '증자 납입', contribute: '현물출자', capital_reduction: '주식 소각', merge: '합병', borrow: '담보대출', repay: '대출 상환', invest: '금융투자',
 };
 /** 받침에 맞는 조사. 한글이 아니면 받침이 없는 것으로 본다. */
 export function josa(word: string, pair: '이/가' | '을/를' | '은/는'): string {
@@ -69,7 +70,7 @@ export function title(t: Transaction, names: Record<string, string>): string {
   const part = ['gift_asset', 'burdened_gift', 'related_sale'].includes(t.kind) && t.fraction && t.fraction < 0.995 ? `${Math.round(t.fraction * 100)}% 지분 ` : '';
   const what = t.asset && !plain ? `${names[t.asset] ?? t.asset} ${part}` : '';
   const how = VERB[t.kind] ?? t.kind;
-  if (t.kind === 'sell' || t.kind === 'borrow' || t.kind === 'invest') return `${n(t.from)} ${what}${how}`;
+  if (t.kind === 'sell' || t.kind === 'borrow' || t.kind === 'repay' || t.kind === 'invest') return `${n(t.from)} ${what}${how}`;
   if (t.kind === 'merge') return `${josa(n(t.from), '을/를')} ${n(t.to)}에 합병`;
   return `${josa(n(t.from), '이/가')} ${n(t.to)}에게 ${what}${how}`;
 }

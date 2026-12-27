@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { Asset, Calibration, MarketData, PriceModel } from '@/lib/succession/types';
-import { calibrate, getMarketData } from '@/lib/succession/api';
+import type { Asset, Calibration, MarketData, PriceModel, RegionEstimate } from '@/lib/succession/types';
+import { calibrate, getMarketData, getRegion, getRegions } from '@/lib/succession/api';
 import { soft } from '@/lib/succession/tone';
 import Backtest from '@/components/succession/Backtest';
 import s from './planner.module.css';
@@ -32,10 +32,12 @@ export default function PriceData({ a, set }: { a: Asset; set: (x: Partial<Asset
     const price: PriceModel = full ? { ...base, kind: best.kind, ...Object.fromEntries(Object.entries(best.params).map(([k, v]) => [k, +v.toFixed(4)])), sigma: Math.max(+best.params.sigma.toFixed(4), a.price.sigma) } : { ...base, kind: 'gbm', sigma: +Math.max(c.sigma, a.price.sigma).toFixed(4) };
     set({ price: { ...price, sigma: Math.min(1, price.sigma) } });
   }
+  const estate = ['land', 'commercial', 'home'].includes(a.kind);
   return (
     <div>
+      {estate && <Region a={a} set={set} />}
       <div className={s.grid}>
-        <label className={s.field}>어떤 자료로 추정할까요<select value={which} onChange={(e) => { setWhich(e.target.value); setErr(''); }}>{list.map(([k, v]) => <option key={k} value={k}>{v}</option>)}<option value="paste">내 자료 붙여 넣기</option></select></label>
+        <label className={s.field}>{estate ? '다른 자료로 추정하기' : '어떤 자료로 추정할까요'}<select value={which} onChange={(e) => { setWhich(e.target.value); setErr(''); }}>{list.map(([k, v]) => <option key={k} value={k}>{v}</option>)}<option value="paste">내 자료 붙여 넣기</option></select></label>
       </div>
       {which === 'paste' && <>
         <p className={s.note}>국토교통부 실거래가 표를 제목 줄까지 그대로 붙여 넣거나, ‘연도, 지수’를 한 줄에 하나씩 넣어 주세요. 이어진 8년 이상이 필요하고, 붙여 넣은 내용은 저장하지 않아요.</p>
@@ -56,4 +58,26 @@ export default function PriceData({ a, set }: { a: Asset; set: (x: Partial<Asset
           {best.kind !== 'gbm' && c.clear_winner && <button type="button" className={`${s.plain} ${s.small}`} onClick={() => use(true)}>{MODEL[best.kind]}까지 쓰기</button>}</div>
       </div>}
     </div>);
+}
+
+/** 시도를 고르면 가격, 변동성, 공실률을 공표 통계로 채운다. 자료가 없는 값은 가정이라고 적는다 */
+function Region({ a, set }: { a: Asset; set: (x: Partial<Asset>) => void }) {
+  const [names, setNames] = useState<string[]>([]);
+  const [x, setX] = useState<RegionEstimate | null>(null);
+  const [err, setErr] = useState('');
+  const fail = (e: unknown) => setErr(soft(e instanceof Error ? e.message : String(e)));
+  useEffect(() => { let on = true; getRegions().then((v) => on && setNames(v)).catch((e) => on && fail(e)); return () => { on = false; }; }, []);
+  useEffect(() => { let on = true; if (a.region) getRegion(a.region, a.kind).then((v) => on && setX(v)).catch((e) => on && fail(e)); else setX(null); return () => { on = false; }; }, [a.region, a.kind]);
+  const used = !!x && a.price.source === x.price.source && a.price.mu === x.price.mu;
+  return (
+    <>
+      <div className={s.grid}><label className={s.field}>어느 지역에 있나요<select value={a.region ?? ''} onChange={(e) => { setErr(''); set({ region: e.target.value || null }); }}><option value="">고르지 않음</option>{names.map((n) => <option key={n}>{n}</option>)}</select></label></div>
+      {err && <p className={s.caution} role="alert">{err}</p>}
+      {x && <div className={s.estimate}>
+        <div className={s.scroll}><table className={s.table}><thead><tr><th>{x.region}</th><th>쓰는 값</th><th>그럴 만한 범위</th></tr></thead>
+          <tbody>{x.basis.map((b) => <tr key={b.name}><td>{b.name}<small>{b.confidence === '가정' ? '가정. ' : b.confidence === '낮음' ? '자료가 적어요. ' : ''}{b.source}</small></td><td>{P(b.value)}</td><td>{b.low === b.high ? '-' : `${P(b.low)}~${P(b.high)}`}</td></tr>)}</tbody></table></div>
+        <p className={s.note}><a href={x.url} target="_blank" rel="noreferrer">한국부동산원 부동산통계정보</a>의 시도 평균이에요. 동네와 물건마다 다를 수 있어서 상승률은 낮은 쪽을, 변동성은 큰 쪽을 써요. 가장 나빴던 해는 {x.worst.year}년({P(x.worst.change)})이에요.</p>
+        <div className={s.bar}><button type="button" className={`${s.primary} ${s.small}`} disabled={used} onClick={() => set({ price: x.price, vacancy: x.vacancy, forced_sale_discount: x.forced_sale_discount })}>{used ? '이 지역 자료를 쓰고 있어요' : '이 지역 자료 쓰기'}</button></div>
+      </div>}
+    </>);
 }

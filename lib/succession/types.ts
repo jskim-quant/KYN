@@ -13,6 +13,7 @@ export interface Asset {
   detail?: string | null; official_price?: number | null; appraisal_value?: number | null; valuation_date?: string | null; price_source?: string; resident?: boolean; resided_years?: number; regulated_area?: boolean; cohabit_heir?: string | null; cohabit_since?: number | null;
   official_building?: number | null; land_tax?: 'aggregate' | 'separate' | 'farm' | 'other' | null; business_use?: boolean; development?: Development | null;
   id: string; name: string; kind: AssetKind; market_value: number; tax_value: number | null; holdings: Holding[];
+  region?: string | null; vacancy?: RegionEstimate['vacancy']; forced_sale_discount?: number;
   annual_rent: number; annual_expense: number; annual_holding_tax: number | null; loan_rate: number;
   non_business_land: boolean; no_sale: boolean; no_transfer: boolean; recipients?: string[] | null; price: PriceModel; [k: string]: unknown;
 }
@@ -40,7 +41,7 @@ export interface PlanRow {
   id: string; code: string; name: string; status: 'beneficial' | 'not_beneficial' | 'benchmark' | 'rejected';
   needs_expert: boolean; findings: Finding[]; metrics: Metrics;
   steps: { year: number; text: string; trigger: string | null }[];
-  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean }; plan?: Record<string, unknown>;
+  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean; invest_weight?: number; dividend_payout?: number }; plan?: Record<string, unknown>;
 }
 export interface Transaction {
   kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
@@ -68,11 +69,49 @@ export interface Analysis {
   balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, number | string | Record<string, number>>[]; consolidated: Record<string, number> };
   names: Record<string, string>; benchmark_id: string;
   recommendations: { slot: string; title: string; plan_id: string | null; verdict: string }[];
-  corporate?: CorporateDesign | null; model?: ModelView;
+  corporate?: CorporateDesign | null; model?: ModelView; frontier?: Frontier | null;
   plans: PlanRow[]; pareto: string[]; detail: Record<string, Detail>;
   robustness: { case: string; wealth_vs_hold: number; se: number; tax_vs_hold: number }[];
   sequence: { order: string[]; is_current: boolean; tax_pv: number; wealth: number }[];
   filing: import('@/lib/planner/types').Filing; rules: RuleRow[]; input_warnings: string[]; limitations: string[];
+}
+/** 확률적 다목적 최적화 결과. 금액은 모두 지금 돈 가치(세금, 순자산, 손실)이고 band만 그해 금액이다 */
+export type Goal = 'tax' | 'robust' | 'growth';
+type Q = Record<'p1' | 'p5' | 'p25' | 'p50' | 'p75' | 'p95' | 'p99', number>;
+export type Spread = Q & { mean: number; sd: number };
+export type Series = 'wealth' | 'liquid' | 'debt' | 'tax' | 'estate' | 'corp';
+export interface PointMetrics {
+  tax: number; wealth: number; worst: number; short: number; short_hi: number; forced: number; insolvent: number; gap: number; tax_saved: number; wealth_gain: number; p_better: number; wealth_p5: number; loss_sd: number;
+  var95: number; cvar95: number; var99: number; cvar99: number; var995: number; cvar995: number; stress_loss?: number; stress_short?: number;
+}
+export interface Lever { gift: number; year: number | null; sale: number; equity: number; parent_share: number | null; lend: number; borrow: number; risky: number; payout: number }
+export interface StressRow { key: string; name: string; group: 'historical' | 'hypothetical' | 'combined'; note: string; applies: boolean; loss?: number; tax?: number; tax_saved?: number; wealth_gain?: number; short?: number; forced?: number; insolvent?: number; gap?: number }
+export interface FrontierPoint {
+  id: string; origin: string; x: Lever; m: PointMetrics; hard: string[]; review: string[]; checked: boolean; name?: string; steps?: { year: number; text: string }[]; advice?: string[]; pareto?: boolean;
+  detail?: {
+    dist: Record<'wealth' | 'tax' | 'low_cash' | 'debt' | 'corp' | 'return', Spread>; hold_dist: Record<'wealth' | 'tax', Spread>; band: Record<Series, ({ year: number } & Q)[]>;
+    joint: { names: string[]; corr: number[][]; bad_case: Record<string, { bad: number; usual: number }> };
+    loan: { asked: number; approval: number | null; got: number; refinance_failed: number; peak: Spread; cover_low: Spread; p_cover_below_1: number };
+    tax_by_type: Record<string, number>; se: Record<string, number>; short_by_year: { year: number; p: number }[];
+  };
+  holdout?: { m: PointMetrics; se: Record<string, number>; hard: string[]; paths: number; tax_gap: number; wealth_gap: number };
+  stress?: StressRow[]; crisis?: Record<Series, number[]>; reverse?: { key: string; question: string; unit: string; status: 'found' | 'never' | 'already'; value: number | null }[];
+  models?: { case: string; tax_saved: number; wealth_gain: number; se: number; short: number }[]; heat?: { estate: number; rate: number; tax_saved: number; wealth_gain: number; short: number }[];
+}
+type Picked = { id: string; tax: number; worst: number; wealth: number; tax_saved: number; wealth_gain: number; short: number; cvar99: number; se: Record<string, number>; hard: string[] } | null;
+export interface Frontier {
+  goals: Record<Goal, string>; shortfall: number; hold: PointMetrics; chosen: Record<Goal, string | null>; stops: Record<string, Record<Goal, string | null>>;
+  counts: Record<'made' | 'simulated' | 'feasible' | 'review' | 'checked', number>; rejected: Record<string, number>; points: FrontierPoint[];
+  compare: ({ method: string; eps: number } & Record<Goal, Picked>)[];
+  slice: { point: string; x: 'gift' | 'lend' | 'equity'; asset: string; ltv: number; now: [number, number]; cells: { x: number; y: number; hard: string[]; approval: number | null; short: number; tax_saved: number; wealth_gain: number; cvar95: number; insolvent: number }[] } | null;
+  rolling: { year: number; watch: string; low: number; high: number; tried: number; always: string | null; if_low: string; if_middle: string; if_high: string; tax_cut: number; tax_se: number; wealth_gain: number; wealth_se: number; useful: boolean; paths: number } | null;
+  limits: { asset: string; asset_id: string; owner: string; cap: number; approved: Spread; p_none: number; rate: number; chance: { share: number; p: number }[] }[];
+  search: { label: string; history: { round: number; evaluated: number; feasible: number; volume: number }[]; late_gain: number; converged: boolean; seconds: Record<'search' | 'old' | 'total', number>; simulations: number; workers: number; paths: Record<'low' | 'mid' | 'final', number>; seed: number; gap: number | null };
+  assumptions: { credit: { ltv: number; rti: number; dsr: number; stress_rate: number; haircut: number; refusal: number; renewal_refusal: number; term: number }; credit_assumed: boolean; kl: number; preserve: number; regions: { asset: string; region: string | null; source: string | null; vacancy: boolean }[] };
+}
+export interface RegionEstimate {
+  region: string; kind: string; price: PriceModel; vacancy: { now: number; mean: number; sd: number; speed: number } | null; forced_sale_discount: number; url: string; source: string; worst: { year: number; change: number };
+  basis: { name: string; value: number; low: number; high: number; source: string; confidence: '보통' | '낮음' | '가정' }[];
 }
 interface Fan { p5: number[]; p50: number[]; p95: number[]; samples: number[][] }
 export interface MacroFactors { land_stock: number; land_rate: number; stock_rate: number; land_share?: number; stock_share?: number }

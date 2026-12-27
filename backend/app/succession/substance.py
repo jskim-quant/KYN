@@ -209,7 +209,7 @@ def check_result(plan: Plan, r: Result, bench: Result) -> list[Finding]:
     planned = [a for a in plan.actions if a.trigger is None]
     for i, a in enumerate(planned):
         p = [x["probability"] for x in r.log if x["t"] == a.year and x["from"] == a.source
-             and (x["to"] == a.target or a.target is None)]
+             and (x["to"] == a.target or a.target is None) and _same(a, x)]
         if a.kind == "capital_reduction" and a.source == a.target:
             p = [x["probability"] for x in r.log if x["t"] == a.year and x["kind"] == a.kind and x["to"] == a.target]
         if r.log and a.kind != "found_corp" and max(p, default=0) < min(MIN_EXECUTION, .9 * _alive(r, a)):
@@ -226,6 +226,12 @@ def check_result(plan: Plan, r: Result, bench: Result) -> list[Finding]:
     if r.settled.mean() < bench.settled.mean() and r.tax_pv.mean() < bench.tax_pv.mean():
         out.append(Finding("info", "TAX_CUT_BY_LOSS", "세금은 줄지만 가족 순자산도 준다. 절세 성과로 인정하지 않는다"))
     return out
+
+
+def _same(a: Action, x: dict) -> bool:
+    """기록이 바로 이 거래의 것인지. 같은 사람 사이의 다른 증여와 헷갈리지 않게 한다."""
+    kinds = {"gift_asset": {"gift_asset", "burdened_gift"}}.get(a.kind, {a.kind})
+    return x["kind"] in kinds and (not a.asset_id or x["asset"] == a.asset_id)
 
 
 def _alive(r: Result, a: Action) -> float:

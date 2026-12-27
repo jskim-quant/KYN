@@ -41,6 +41,14 @@ class PriceModel(Strict):
     source: str = Field("", max_length=100, description="상승률과 변동성을 추정한 자료")
 
 
+class Vacancy(Strict):
+    """공실률. 지금 값에서 장기 평균으로 돌아가며 흔들린다. 임대수입은 (1 - 공실률)에 비례한다."""
+    now: float = Field(ge=0, lt=1)
+    mean: float = Field(ge=0, lt=1)
+    sd: float = Field(ge=0, le=.3, description="한 해 변동(%p)")
+    speed: float = Field(.2, ge=0, le=1)
+
+
 class AssetKind(str, Enum):
     LAND = "land"
     COMMERCIAL = "commercial"
@@ -85,6 +93,8 @@ class Asset(Strict):
     regulated_area: bool = False
     income_yield: float = Field(0.0, ge=0, le=0.3, description="금융자산 배당·이자 수익률")
     price: PriceModel = PriceModel()
+    region: Optional[str] = Field(None, max_length=10, description="시도. 지역 통계를 찾는 데 쓴다")
+    vacancy: Optional[Vacancy] = None
     no_sale: bool = False
     no_transfer: bool = False
     min_hold_until: Optional[int] = None
@@ -192,6 +202,19 @@ class MacroFactors(Strict):
         return self
 
 
+class Credit(Strict):
+    """은행 심사. 담보 한도는 빌릴 수 있는 돈의 상한일 뿐이고, 임대수입과 소득으로 이자를 감당해야 승인된다."""
+    ltv: float = Field(.6, ge=0, le=.8, description="감정가 대비 최대 대출")
+    rti: float = Field(1.5, ge=1, le=5, description="임대수입 / 이자의 최소 배율")
+    dsr: float = Field(.4, gt=0, le=1, description="소득 대비 연 원리금 상환의 최대 비율")
+    stress_rate: float = Field(.015, ge=0, le=.1, description="심사 때 더하는 금리")
+    haircut: float = Field(.10, ge=0, le=.5, description="감정가가 시장가격보다 낮게 나오는 평균 폭")
+    haircut_sd: float = Field(.05, ge=0, le=.3)
+    refusal: float = Field(.10, ge=0, le=1, description="조건을 갖췄는데도 거절될 확률. 자료가 없어 보수적으로 정한 가정")
+    renewal_refusal: float = Field(.03, ge=0, le=1, description="만기 때 연장이 거절될 확률. 가정")
+    term: int = Field(3, ge=1, le=30, description="만기. 만기마다 다시 심사하고 한도를 넘는 돈은 갚아야 한다")
+
+
 class Assumptions(Strict):
     base_year: int = 2027
     horizon: int = Field(20, ge=1, le=40)
@@ -204,6 +227,7 @@ class Assumptions(Strict):
     rate_now: float = Field(0.03, ge=0, le=0.3, description="cir의 지금 금리")
     rate_mean: float = Field(0.03, gt=0, le=0.3, description="cir의 장기 평균 금리")
     macro: Optional[MacroFactors] = None
+    credit: Optional[Credit] = Field(None, description="None이면 담보 한도까지 모두 빌릴 수 있다고 본다")
     correlation: Optional[list[list[float]]] = None
     t_dof: Optional[float] = Field(None, gt=2, description="Student-t copula 자유도")
     mortality: Literal["life_table", "fixed", "stress"] = "life_table"
@@ -334,7 +358,7 @@ class Family(Strict):
 
 
 ActionKind = Literal["gift_asset", "gift_cash", "sell", "related_sale", "exchange", "family_loan",
-                     "found_corp", "invest", "borrow", "capital_increase", "contribute", "capital_reduction", "merge"]
+                     "found_corp", "invest", "borrow", "repay", "capital_increase", "contribute", "capital_reduction", "merge"]
 
 
 class Trigger(Strict):
@@ -352,6 +376,7 @@ class Action(Strict):
       contribute        source의 자산을 target 법인에 현물출자하고 신주를 받는다. price_ratio는 위와 같다
       capital_reduction target=법인, source=주식을 소각할 주주(법인 자신이면 전 주주 균등), price_ratio=대가/평가액
       merge             source=소멸법인, target=존속법인, price_ratio=실제 합병비율/공정비율
+      repay             source가 asset_id에 걸린 은행 대출을 갚는다. amount가 0이면 예비비를 남기고 낼 수 있는 만큼
     법인 지분은 자산 id '법인id_EQ'로 가리킨다."""
     kind: ActionKind
     year: int = Field(ge=0, le=40, description="기준연도로부터의 연차")
@@ -382,4 +407,5 @@ class Plan(Strict):
     bridge_loan: bool = False
     in_kind: bool = Field(False, description="요건이 되면 상속세를 부동산으로 낸다(물납)")
     dividend_payout: float = Field(0.0, ge=0, le=1)
+    invest_weight: float = Field(1.0, ge=0, le=1, description="투자금 중 위험자산 비중. 나머지는 예금 금리로 굴린다")
     note: str = ""

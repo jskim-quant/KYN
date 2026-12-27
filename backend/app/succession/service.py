@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Callable, Literal, Optional
 
@@ -10,6 +11,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import ENGINE_VERSION, explain
+from . import frontier
 from .model import AssetKind, Family, Plan
 from .mortality import SOURCE as LIFE_TABLE
 from .optimize import Evaluated, Optimizer, Settings, corp_names, describe, label
@@ -34,7 +36,7 @@ RULES_BY_KIND = {
     "merge": ["merger", "merger_gift", "merger_acquisition", "unlisted_share_valuation"],
     "inheritance": ["inh_gift_brackets", "inheritance_deduction", "prior_gift_addback", "rapid_reinheritance", "installment", "family_business", "cohabiting_home"],
     "payment_in_kind": ["payment_in_kind"],
-    "borrow": [], "invest": ["financial_income"],
+    "borrow": [], "repay": [], "invest": ["financial_income"],
 }
 LIMITATIONS = [
     "세법 규칙 일부만 법령 원문과 대조했다(규칙 표의 '원문 대조'). 세무사 검토를 받은 규칙은 없다.",
@@ -48,6 +50,9 @@ LIMITATIONS = [
     "보유세는 입력값이 있으면 그 값을, 없으면 공시가격으로 재산세와 종합부동산세를 계산한다. 공시가격은 시장가격과 같은 비율로 변한다고 가정하고 세부담 상한은 반영하지 않는다.",
     "분석기간 말에 생존한 부모·조부모는 그 시점에 상속이 일어난다고 보고 남은 세금을 확정한다.",
     "토지가 비사업용인지, 자산의 세법상 평가액이 얼마인지는 사용자 입력을 따른다.",
+    "대출 심사는 담보 한도, 임대수입 배율, 소득 대비 상환액으로 만든 모형이다. 실제 승인과 금리는 은행마다 다르다.",
+    "지역 자료는 시도 평균이다. 동네와 물건의 차이는 불확실성으로만 넣었고, 급매 할인은 자료가 없어 정한 가정이다.",
+    "스트레스 시험은 충격이 왔을 때의 결과이고 그 일이 일어날 확률이 아니다.",
     "여러 최적화 기법을 함께 쓰지만 전체 문제의 전역 최적해임을 증명하지는 못한다. LP와 MIP의 증명은 단순화한 증여 배분 문제에만 해당한다.",
     "해외 거주자의 외국 세금(예: 독일 증여세)은 계산하지 않고 경고만 한다.",
 ]
@@ -65,6 +70,8 @@ class AnalyzeRequest(BaseModel):
     law_mode: Literal["current", "promulgated", "hypothetical"] = "promulgated"
     law_overrides: dict[str, dict[str, float | bool | list[float]]] = {}
     custom_plans: list[Plan] = Field([], max_length=5)
+    engine: Literal["classic", "frontier"] = Field("classic", description="frontier는 확률적 다목적 최적화로 추천을 정하는 방식. 기존 엔진은 비교 기준")
+    shortfall: float = Field(.05, ge=0, le=1, description="허용하는 유동성 부족 확률")
 
 
 def balance_sheet(fam: Family) -> dict:
@@ -142,7 +149,8 @@ def _row(e: Evaluated, fam: Family, worth: dict) -> dict:
             "needs_expert": any(f["level"] == "expert_review" for f in review), "findings": review, "metrics": e.metrics,
             "steps": [{"year": fam.assumptions.base_year + a.year, "text": label(fam, a),
                        "trigger": _trigger(fam, a)} for a in e.plan.actions],
-            "plan": e.plan.model_dump(mode="json"), "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan, "in_kind": e.plan.in_kind}}
+            "plan": e.plan.model_dump(mode="json"), "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan, "in_kind": e.plan.in_kind,
+                                                                           "invest_weight": e.plan.invest_weight, "dividend_payout": e.plan.dividend_payout}}
 
 
 def _trigger(fam: Family, a) -> Optional[str]:
@@ -255,12 +263,22 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
     fam = req.family
     as_of = date(min(fam.assumptions.base_year - 1, date.today().year), 12, 27)
     rb = RuleBook(as_of, req.law_mode, req.law_overrides)
-    size = dict(search_paths=200, beam=4, depth=2, pool=10) if req.depth == "quick" else {}
+    front = waiting = None
+    if req.engine == "frontier":
+        core = frontier.Frontier(frontier.FrontierRequest(family=fam, depth=req.depth, seed=req.seed % (2**31 - 10), law_mode=req.law_mode, shortfall=req.shortfall), progress)
+        fam = core.fam  # 심사 모형을 넣은 같은 가족으로 기존 엔진도 비교한다
+        side = ThreadPoolExecutor(1)
+        waiting = side.submit(core.result)  # 새 엔진은 다른 프로세스에서 계산하므로 기존 엔진과 함께 돌린다
+        side.shutdown(wait=False)
+    size = dict(search_paths=200, beam=4, depth=2, pool=10) if req.depth == "quick" or waiting else {}
     s = Settings(paths=req.paths, seed=req.seed, tax_tolerance=req.tax_tolerance, risk_aversion=req.risk_aversion,
                  liquidity_aversion=req.liquidity_aversion, **size)
-    progress("전략 생성과 조합 탐색")
+    if not waiting:
+        progress("전략 생성과 조합 탐색")
     opt = Optimizer(fam, rb, s)
-    res = opt.run(req.custom_plans)
+    found = lambda: [Plan.model_validate(p["plan"]) for p in waiting.result()["points"] if "stress" in p and p["id"] != "HOLD"]
+    res = opt.run(req.custom_plans, found if waiting else list)
+    front = waiting and waiting.result()
     hold, slots = res["benchmark"], res["slots"]
     best = slots["balanced"]
     progress("민감도와 거래 순서 분석")
@@ -289,6 +307,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
         "names": {m.id: m.name for m in fam.members} | {a.id: a.name for a in fam.assets}
                  | corp_names(fam, [e.plan for e in res["evaluated"]]) | {PORTFOLIO: "투자포트폴리오"},
         "benchmark_id": hold.plan.id,
+        "frontier": front,
         "recommendations": [{"slot": k, "title": SLOTS[k], "plan_id": e.plan.id if e else None,
                              "verdict": _verdict(e, hold, res["worth_it"])} for k, e in slots.items()],
         "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "corporate": res["corporate"], "detail": detail,

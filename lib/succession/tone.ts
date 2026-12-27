@@ -65,6 +65,7 @@ export function planName(p: PlanRow, detail: Record<string, Detail>, names: Reco
       case 'merge': add('m', '법인 합치기'); break;
       case 'exchange': add('x', '자산 맞바꾸기'); break;
       case 'borrow': add('b', '담보대출 받기'); break;
+      case 'repay': add('p', '대출 갚기'); break;
     }
   }
   const all = Object.values(say).map(([text, who]) => (who.length ? `${who.join('·')}에게 ${text}` : text));

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createClient } from '@/lib/supabase';
 import type { Analysis, Family, PlanRow } from '@/lib/succession/types';
 import { getDemo, getSnapshot, runAnalysis, type RunOptions } from '@/lib/succession/api';
+import { chosen, firstStop } from '@/lib/succession/frontier';
 import { familyKey, issues, type Issue } from '@/lib/planner/family';
 import { loadPlanner, saveState, saveTables } from '@/lib/planner/store';
 import type { Selection, Snapshot } from '@/lib/planner/types';
@@ -131,7 +132,8 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
     try {
       const out = await runAnalysis(family, opt, setStage, ctl.signal);
       setDone({ ...out, key, opt: JSON.stringify(opt) });
-      look(out.result.recommendations.find((x) => x.slot === 'balanced')?.plan_id ?? out.result.benchmark_id);
+      const fr = out.result.frontier, stop = fr && firstStop(fr, 'tax');
+      look((fr && (stop == null ? out.result.benchmark_id : chosen(fr, 'tax', stop))) || (out.result.recommendations.find((x) => x.slot === 'balanced')?.plan_id ?? out.result.benchmark_id));
     } catch (e) { if (!ctl.signal.aborted) setError(msg(e)); } finally { if (!ctl.signal.aborted) setStage(''); }
   }
   async function choose(p: PlanRow) {

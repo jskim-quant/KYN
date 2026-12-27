@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.succession import ENGINE_VERSION
 from app.succession.corporate import CorpInput, compare
-from app.succession import calibrate, law_connector
+from app.succession import calibrate, law_connector, regions
 from app.succession.demo import GROWTH, demo_corporate_family, demo_family
 from app.succession.model import Family
 from app.succession.multistop import solve_split
@@ -153,6 +153,25 @@ def _public() -> dict:
 def market_data():
     """공표 통계로 추정한 상승률·변동성·금리·요인 상관과 과거 검증."""
     return _public()
+
+
+class RegionAsk(BaseModel):
+    region: str = Field(max_length=10)
+    kind: str = Field(max_length=20)
+
+
+@router.get("/regions")
+def region_names():
+    return regions.names()
+
+
+@router.post("/region")
+def region(x: RegionAsk):
+    """시도와 자산 종류로 상승률·변동성·공실률을 보수적으로 추정한다."""
+    try:
+        return regions.estimate(x.region, x.kind)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 @router.post("/calibrate")

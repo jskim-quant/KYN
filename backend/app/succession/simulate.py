@@ -36,6 +36,11 @@ class Market:
     death: np.ndarray        # [member, n] 사망 연차 (연말 기준)
     seed: int
     n: int
+    rent: np.ndarray | None = None    # [asset, t, n] 임대수입 배율 (공실)
+    credit: np.ndarray | None = None  # [t, 2, n] 감정가 충격(정규)과 거절 여부(균등)
+    frozen: tuple[int, int] | None = None  # 부동산을 팔 수 없는 기간 [시작, 끝)
+    margin: np.ndarray | None = None       # [t] 대출에만 더 붙는 금리
+    refuse: tuple[int, int] | None = None  # 어떤 대출도 새로 받거나 연장할 수 없는 기간
 
 
 def default_correlation(kinds: list[AssetKind]) -> np.ndarray:
@@ -96,7 +101,22 @@ def build_market(fam: Family, n: int, seed: int, sobol: bool = False) -> Market:
         mult = a.stress_multiplier if a.mortality == "stress" else 1.0
         tau = mortality.death_times(m.sex, a.base_year - m.birth_year, -np.log(u), mult)
         death[i] = np.floor(tau).astype(int) + 1
-    return Market(index, rate, death, seed, n)
+    side = np.random.default_rng([seed, 2])
+    both = lambda x: np.concatenate([x, -x], -1)[..., :n]
+    rent = None
+    if any(x.vacancy for x in fam.assets):
+        rent = np.ones((len(fam.assets), a.horizon + 1, n))
+        for k, x in enumerate(fam.assets):
+            if x.vacancy:
+                v, q = np.full(n, x.vacancy.now), x.vacancy
+                e = both(side.standard_normal((a.horizon, half)))
+                for t in range(a.horizon):
+                    v = np.clip(v + q.speed * (q.mean - v) + q.sd * e[t], 0, .95)
+                    rent[k, t + 1] = (1 - v) / (1 - q.now)
+    credit = None
+    if a.credit:
+        credit = np.stack([both(side.standard_normal((a.horizon + 1, half))), side.random((a.horizon + 1, n))], 1)
+    return Market(index, rate, death, seed, n, rent, credit)
 
 
 @dataclass
@@ -133,6 +153,10 @@ class Result:
     worth_after: dict[str, float] = field(default_factory=dict)  # 같은 시점의 개인별 순자산
     unsupported: dict[str, float] = field(default_factory=dict)  # 계산하지 못한 과세가 생긴 경로 비율
 
+    refinance_failed: np.ndarray | None = None   # [n] 만기 때 한도가 줄어 갚아야 했던 경로
+    loan_denied: np.ndarray | None = None        # [n] 원하는 만큼 빌리지 못한 경로
+    path: dict[str, np.ndarray] = field(default_factory=dict)  # trace일 때 [t, n]
+
     @cached_property
     def tax_total(self) -> np.ndarray:
         return sum(self.tax_nominal.values())
@@ -140,9 +164,9 @@ class Result:
 
 class Simulator(CapitalMixin):
     def __init__(self, fam: Family, market: Market, rules: RuleBook, check: bool = False,
-                 collect_log: bool = False, track: bool = False, explain: bool = False):
+                 collect_log: bool = False, track: bool = False, explain: bool = False, trace: bool = False):
         self.fam, self.mk, self.rb, self.check, self.collect, self.track = fam, market, rules, check, collect_log, track
-        self.explain = explain
+        self.explain, self.trace = explain, trace
         self.a = fam.assumptions
         self.N, self.T = market.n, self.a.horizon
         self.nm, self.nk = len(fam.members), len(fam.assets) + 1
@@ -197,6 +221,16 @@ class Simulator(CapitalMixin):
         A, E, N = self.A, self.E, self.N
         z = lambda *s: np.zeros((*s, N))
         self.plan, self.t = plan, 0
+        self.index, w = self.mk.index, plan.invest_weight
+        self.pf_yield = (w * self.yld[self.PF] + (1 - w) * np.maximum(self.a.cash_yield + self.mk.rate, 0)) if w < 1 else None
+        if w < 1:  # 위험자산과 예금을 해마다 정한 비중으로 맞춘다
+            p = self.mk.index[self.PF]
+            self.index = self.mk.index.copy()
+            self.index[self.PF, 1:] = np.cumprod(1 + w * (p[1:] / p[:-1] - 1), 0)
+        self.origin = np.full((A, E, N), -1)  # 대출을 받은 해. 만기를 세는 데 쓴다
+        self.refi = np.zeros(N, bool)
+        self.denied = np.zeros(N, bool)
+        self.path: dict[str, np.ndarray] = {}
         self.units, self.basis, self.acq = z(A, E), z(A, E), z(A, E)
         self.cbasis, self.cacq, self.gift_t = z(A, E), z(A, E), z(A, E) - 99
         self.loan, self.dep, self.cash = z(A, E), z(A, E), z(E)
@@ -253,7 +287,7 @@ class Simulator(CapitalMixin):
     def mv(self, a: int) -> np.ndarray:
         if a >= self.nk:
             return np.maximum(self._corp_nav(self.nm + a - self.nk, False), 0)
-        return self.mv0[a] * self.mk.index[a, self.t]
+        return self.mv0[a] * self.index[a, self.t]
 
     def tv(self, a: int) -> np.ndarray:
         """세법상 평가액. 법인 지분은 최대주주 할증까지 포함한다."""
@@ -401,7 +435,7 @@ class Simulator(CapitalMixin):
         land = {k: np.zeros((self.E, self.N)) for k in ("aggregate", "separate")}
         own, lived, count, zone = (np.zeros((self.E, self.N)) for _ in range(4))
         for k in self.auto:
-            x, grow, u = self.fam.assets[k], self.mk.index[k, self.t], self.units[k]
+            x, grow, u = self.fam.assets[k], self.index[k, self.t], self.units[k]
             value = (x.official_price or 0) * grow
             if x.kind == AssetKind.HOME:
                 out += u * tax.property_tax("home", value, p)
@@ -515,12 +549,18 @@ class Simulator(CapitalMixin):
     def _flows(self):
         a, t, p = self.a, self.t, self.p
         infl, dr = (1 + a.inflation) ** t, self.mk.rate[t]
-        idx, prev = self.mk.index[:, t], self.mk.index[:, t - 1]
+        idx, prev = self.index[:, t], self.index[:, t - 1]
         E, nk = self.E, self.nk
-        rent = np.einsum("a,aen->en", (self.rent0 - self.exp0)[:nk] * infl, self.units[:nk])
+        if self.mk.rent is None:
+            rent = np.einsum("a,aen->en", (self.rent0 - self.exp0)[:nk] * infl, self.units[:nk])
+        else:
+            rent = np.einsum("an,aen->en", self.rent0[:self.PF, None] * infl * self.mk.rent[:, t], self.units[:self.PF]) - np.einsum(
+                "a,aen->en", self.exp0[:nk] * infl, self.units[:nk])
         hold = np.einsum("a,an,aen->en", self.hold0[:nk], idx, self.units[:nk]) + self._auto_holding()
-        intr = sum(self.loan[k] * np.maximum(self.lrate[k] + dr, 0) for k in range(nk))
+        intr = sum(self.loan[k] * np.maximum(self.lrate[k] + dr + self._margin(), 0) for k in range(nk))
         yld = np.einsum("a,an,aen->en", (self.yld * self.mv0)[:nk], prev, self.units[:nk])
+        if self.pf_yield is not None:
+            yld = yld + (self.pf_yield[t] - self.yld[self.PF]) * prev[self.PF] * self.units[self.PF]
         fin = np.maximum(self.cash, 0) * np.maximum(a.cash_yield + dr, 0) + yld
         charged = self.il * self.ilr[:, :, None]
         fin_il, pay_il = charged.sum(1), charged.sum(0)
@@ -649,7 +689,7 @@ class Simulator(CapitalMixin):
         else:
             if not act.year <= self.t <= trig.until:
                 return
-            level = self.mk.index[self.x[trig.asset_id], self.t]
+            level = self.index[self.x[trig.asset_id], self.t]
             mask = (level <= trig.ratio) if trig.op == "<=" else (level >= trig.ratio)
         s = self.e[act.source]
         mask = mask & ~self.done[k] & self.alive[s]
@@ -756,6 +796,8 @@ class Simulator(CapitalMixin):
 
     def _do_sell(self, act: Action, i: int, mask):
         a = self.x[act.asset_id]
+        if self.re[a] and self.mk.frozen and self.mk.frozen[0] <= self.t < self.mk.frozen[1]:
+            return np.zeros(self.N, bool)
         mask = mask & (self.units[a, i] > 1e-12)
         q, loan, dep = self._slice(a, i, act.fraction, mask)
         net, t, cost = self._external_sale(a, i, q, loan, dep)
@@ -778,7 +820,10 @@ class Simulator(CapitalMixin):
         acq = self._acq_tax(a, 0 * price, np.where(unfair, market, price), self.mv(a), b >= self.nm)
         due = price - debt
         own = self.cash[b].copy()
-        room = np.maximum(q * self.mv(a) * self.a.bridge_ltv - debt, 0) if self.re[a] else 0
+        if self.re[a] and self.a.credit:
+            room = np.maximum(self._approved(a, b, q) - self.loan[a, b] - debt, 0) if act.bank_loan else 0
+        else:
+            room = np.maximum(q * self.mv(a) * self.a.bridge_ltv - debt, 0) if self.re[a] else 0
         bank = np.minimum(np.minimum(act.bank_loan, room), np.maximum(due + acq + self.a.cash_reserve - own, 0)) * mask
         afford = np.maximum(own + bank - acq, 0)
         ok = mask & (due >= 0) & ((afford >= due) if not act.vendor_loan else (own + bank >= acq))
@@ -790,6 +835,7 @@ class Simulator(CapitalMixin):
         self._move(a, s, b, q, unit, self.t)
         self._shift_debt(a, s, b, loan, dep)
         self.loan[a, b] += bank
+        self.origin[a, b] = np.where(bank > 0, self.t, self.origin[a, b])
         self.cash[s] += cash
         self.cash[b] += bank - cash
         self.il[s, b] += due - cash
@@ -838,15 +884,77 @@ class Simulator(CapitalMixin):
         if act.loan_rate is not None:
             self.ilr[lender, borrower] = act.loan_rate
 
+    def _margin(self) -> float:
+        return 0.0 if self.mk.margin is None else float(self.mk.margin[self.t])
+
+    def _approved(self, a: int, i: int, bought: np.ndarray | float = 0.0, renewal: bool = False) -> np.ndarray:
+        """은행이 i에게 a를 담보로 허락하는 대출 총액. 담보 한도, 임대수입 배율, 소득 한도 중 작은 값이고 거절되면 0."""
+        c, t = self.a.credit, self.t
+        z, u = self.mk.credit[t]
+        if self.mk.refuse and self.mk.refuse[0] <= t < self.mk.refuse[1]:
+            return np.zeros(self.N)
+        units = self.units[:self.PF, i].copy()
+        units[a] += bought
+        appraisal = units[a] * self.mv(a) * np.clip(1 - c.haircut + c.haircut_sd * z, .3, 1)
+        rate = np.maximum(self.lrate[a] + self.mk.rate[t] + self._margin(), .01) + c.stress_rate
+        rents = self.rent0[:self.PF, None] * (1 + self.a.inflation) ** t * (self.mk.rent[:, t] if self.mk.rent is not None else 1)
+        rent = (rents * units).sum(0)
+        other = self.loan[:, i].sum(0) - self.loan[a, i]
+        by_rent = rent / (c.rti * rate) - other
+        wage = (self.fam.members[i].net_income * (1 + self.a.inflation) ** t * self.alive[i]) if i < self.nm else np.maximum(self.earn[i, 0], 0)
+        annuity = rate / (1 - (1 + rate) ** -30.0)   # 원리금은 30년 분할로 본다
+        by_income = c.dsr * (wage + rent) / annuity - other
+        ok = u >= (c.renewal_refusal if renewal else c.refusal)
+        return np.maximum(np.minimum(appraisal * c.ltv - self.dep[a, i], np.maximum(by_rent, by_income)), 0) * ok
+
+    def _refinance(self):
+        """만기마다 다시 심사한다. 새 한도를 넘는 원금은 그해에 갚아야 하고, 현금이 없으면 자산을 팔게 된다."""
+        c = self.a.credit
+        for a in np.flatnonzero(self.re[:self.PF]):
+            for i in range(self.E):
+                debt = self.loan[a, i]
+                if not (debt > 1).any():
+                    continue
+                born = np.where(self.origin[a, i] < 0, 0, self.origin[a, i])
+                due = (debt > 1) & (self.t > born) & ((self.t - born) % c.term == 0)
+                if not due.any():
+                    continue
+                over = np.maximum(debt - self._approved(a, i, renewal=True), 0) * due
+                self.refi |= over > 1e6
+                self.loan[a, i] = debt - over
+                self.cash[i] -= over
+                self._note("principal", i, -over)
+
     def _do_borrow(self, act: Action, i: int, mask):
-        """보유 부동산을 담보로 한 금융기관 차입. LTV 한도를 넘으면 실행하지 않는다."""
+        """보유 부동산을 담보로 한 금융기관 차입. 심사 모형이 있으면 승인된 만큼만 빌리고, 없으면 담보 한도를 넘을 때 실행하지 않는다."""
         a = self.x[act.asset_id]
+        if self.a.credit:
+            got = np.clip(self._approved(a, i) - self.loan[a, i], 0, act.amount) * mask
+            self.denied |= mask & (got < act.amount - 1e6)
+            ok = got > 1e6
+            self.origin[a, i] = np.where(ok, self.t, self.origin[a, i])
+            self.loan[a, i] += got * ok
+            self.cash[i] += got * ok
+            self._record("borrow", i, None, a, ok, debt=got, cash=got)
+            return ok
         room = self.units[a, i] * self.mv(a) * self.a.bridge_ltv - self.loan[a, i] - self.dep[a, i]
         ok = mask & (room >= act.amount)
         self.loan[a, i] += act.amount * ok
         self.cash[i] += act.amount * ok
         self._record("borrow", i, None, a, ok, debt=np.full(self.N, float(act.amount)), cash=np.full(self.N, float(act.amount)))
         return ok
+
+    def _do_repay(self, act: Action, i: int, mask):
+        a = self.x[act.asset_id]
+        owed = np.minimum(self.loan[a, i], act.amount) if act.amount else self.loan[a, i]
+        if self.kind[a] != AssetKind.FINANCIAL and act.amount == 0:
+            self._liquidate(self.PF, i, np.maximum(owed + self.a.cash_reserve - self.cash[i], 0) * mask)
+        pay = np.minimum(owed, np.maximum(self.cash[i] - self.a.cash_reserve, 0)) * mask
+        self.loan[a, i] -= pay
+        self.cash[i] -= pay
+        self._note("principal", i, -pay)
+        self._record("repay", i, None, a, pay > 0, market_value=pay, cash=pay)
+        return pay > 0
 
     def _do_family_loan(self, act: Action, l: int, mask):
         b = self.e[act.target]
@@ -1096,10 +1204,17 @@ class Simulator(CapitalMixin):
             if self.plan.bridge_loan:
                 for a in estate:
                     need = np.maximum(-self.cash[e], 0)
-                    room = self.units[a, e] * self.mv(a) * self.a.bridge_ltv - self.loan[a, e] - self.dep[a, e]
+                    if self.a.credit:
+                        room = self._approved(a, e) - self.loan[a, e] if need.any() else np.zeros(self.N)
+                        self.denied |= (need > 1e6) & (room < need - 1e6)
+                    else:
+                        room = self.units[a, e] * self.mv(a) * self.a.bridge_ltv - self.loan[a, e] - self.dep[a, e]
                     draw = np.minimum(need, np.maximum(room, 0))
+                    self.origin[a, e] = np.where(draw > 1, self.t, self.origin[a, e])
                     self.loan[a, e] += draw
                     self.cash[e] += draw
+            if self.mk.frozen and self.mk.frozen[0] <= self.t < self.mk.frozen[1]:
+                continue
             for a in estate:
                 hit = self._cover(a, e)
                 self.forced |= hit & (need0 > 1e6)  # 모자람을 세는 기준(100만원)과 맞춘다
@@ -1132,6 +1247,8 @@ class Simulator(CapitalMixin):
             self.t = t
             if t:
                 self._flows()
+                if self.a.credit:
+                    self._refinance()
             for k, act in enumerate(plan.actions):
                 self._act(k, act)
             if t == last:
@@ -1146,6 +1263,8 @@ class Simulator(CapitalMixin):
             cash[t] = self.cash.sum(0).mean()
             if self.track:
                 self.cash_by[t] = self.cash.mean(1)
+            if self.trace:
+                self._remember(t)
         ownership = self._ownership()
         unresolved = np.maximum(-self.cash, 0).sum(0)
         repaid = float(self.repaid.mean() / self.sched.mean()) if self.sched.mean() > 1 else 1.0
@@ -1160,7 +1279,22 @@ class Simulator(CapitalMixin):
             self.track = track
         return Result(plan, wealth, self.consolidated(), self.tax_n, self.tax_pv, self.tax_year, self.cost,
                       self.short, self.forced, self.gap, unresolved, repaid, self.short_y, cash, ownership, self.log, after, worth,
-                      {k: float(v.mean()) for k, v in self.unsupported.items() if v.any()})
+                      {k: float(v.mean()) for k, v in self.unsupported.items() if v.any()}, self.refi, self.denied, self.path)
+
+    def _remember(self, t: int):
+        """경로마다 해마다의 상태. 스펙트럼과 결합분포를 그리는 데 쓴다."""
+        if not self.path:
+            self.path = {k: np.zeros((self.T + 1, self.N)) for k in ("debt", "liquid", "corp", "tax", "estate", "cover", "lent")}
+        liquid = self.cash.sum(0) + sum((self.units[k].sum(0) * self.mv(k) for k in range(self.nk) if self.kind[k] == AssetKind.FINANCIAL), np.zeros(self.N))
+        corp = sum((np.maximum(self._corp_nav(c), 0) for c in range(self.nm, self.E)), np.zeros(self.N))
+        debt = self.loan.sum((0, 1))
+        rate = sum((self.loan[k].sum(0) * np.maximum(self.lrate[k] + self.mk.rate[t] + self._margin(), 0) for k in range(self.PF)), np.zeros(self.N))
+        rents = self.rent0[:self.PF, None] * (1 + self.a.inflation) ** t * (self.mk.rent[:, t] if self.mk.rent is not None else 1)
+        income = (rents * self.units[:self.PF].sum(1)).sum(0) + sum(m.net_income * (1 + self.a.inflation) ** t * self.alive[i] for i, m in enumerate(self.fam.members))
+        for k, v in (("debt", debt), ("liquid", liquid), ("corp", corp), ("tax", sum(self.tax_n.values(), np.zeros(self.N))),
+                     ("estate", sum((self.units[k].sum(0) * self.mv(k) for k in range(self.PF) if self.re[k]), np.zeros(self.N))),
+                     ("cover", np.where(rate > 1, income / np.maximum(rate, 1), 99.0)), ("lent", self.il.sum((0, 1)))):
+            self.path[k][t] = v
 
     def _worth(self) -> dict[str, float]:
         """구성원별 순자산. 법인 지분과 가족 대여금을 포함한다."""

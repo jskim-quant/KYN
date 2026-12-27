@@ -4,7 +4,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import type { PlanRow } from '@/lib/succession/types';
 import { signed } from '@/lib/succession/format';
-import { GOAL, planName, won } from '@/lib/succession/tone';
+import { planName, won } from '@/lib/succession/tone';
+import { goals } from '@/lib/succession/frontier';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 
@@ -26,7 +27,7 @@ export function Running() {
   return (
     <div className={s.hero} role="status">
       <h1 data-text>줄일 방법을 찾고 있어요</h1>
-      <p className={s.lead}>{p.stage} 중이에요. 보통 1분 안에 끝나요. 다른 화면을 봐도 계속 계산해요.</p>
+      <p className={s.lead}>{p.stage} 중이에요. 보통 1~2분 걸려요. 다른 화면을 봐도 계속 계산해요.</p>
       <div className={`${s.meter} ${s.busy}`} aria-hidden="true"><i /></div>
       <p className={s.note} aria-hidden="true">{sec}초째</p>
     </div>);
@@ -37,11 +38,11 @@ export function Picker() {
   const p = usePlanner();
   const r = p.done!.result;
   const found: { plan: PlanRow; goals: string[] }[] = [];
-  r.recommendations.forEach((x) => {
+  goals(r).forEach((x) => {
     const plan = r.plans.find((q) => q.id === x.plan_id && q.status === 'beneficial');
     if (!plan) return;
     const same = found.find((f) => f.plan.id === plan.id);
-    const goal = GOAL[x.title] ?? x.title;
+    const goal = x.title;
     if (same) same.goals.push(goal); else found.push({ plan, goals: [goal] });
   });
   if (!found.length) return (

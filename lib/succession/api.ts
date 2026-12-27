@@ -1,5 +1,5 @@
 import type { Snapshot } from '@/lib/planner/types';
-import type { Analysis, Calibration, CorpResult, Family, MarketData, PrecisionResult, RuleRow, StoppingResult } from './types';
+import type { Analysis, Calibration, CorpResult, Family, MarketData, PrecisionResult, RegionEstimate, RuleRow, StoppingResult } from './types';
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/succession/${path}`, { ...init, cache: 'no-store' });
@@ -28,6 +28,8 @@ export const runStopping = (x: unknown) => post<StoppingResult>('stopping', x);
 let market: Promise<MarketData> | null = null;
 export const getMarketData = () => (market ??= call<MarketData>('market-data').catch((e) => { market = null; throw e; }));
 export const calibrate = (text: string) => post<Calibration>('calibrate', { text });
+export const getRegions = () => call<string[]>('regions');
+export const getRegion = (region: string, kind: string) => post<RegionEstimate>('region', { region, kind });
 export const runCorporate = (x: unknown) => post<CorpResult>('corporate', x);
 export const reportUrl = (job: string) => `/api/succession/jobs/${job}/report.pdf`;
 
@@ -36,7 +38,7 @@ export interface RunOptions { depth: 'quick' | 'standard'; law_mode: 'current' |
 export async function runAnalysis(
   family: Family, opt: RunOptions, onStage: (s: string) => void, signal: AbortSignal,
 ): Promise<{ job: string; result: Analysis }> {
-  return wait<Analysis>('analyze', { family, paths: opt.depth === 'quick' ? 1000 : 4000, ...opt }, onStage, signal);
+  return wait<Analysis>('analyze', { family, paths: opt.depth === 'quick' ? 1000 : 4000, engine: 'frontier', ...opt }, onStage, signal);
 }
 export const runPrecision = (x: unknown, onStage: (s: string) => void, signal: AbortSignal) => wait<PrecisionResult>('precision', x, onStage, signal).then((r) => r.result);
 

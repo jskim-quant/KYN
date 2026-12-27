@@ -2,13 +2,15 @@
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import type { Asset, MarketData, PlanRow } from '@/lib/succession/types';
+import type { Asset, Goal, MarketData, PlanRow } from '@/lib/succession/types';
 import { eok, pct, signed } from '@/lib/succession/format';
 import { netWorth, ruleText } from '@/lib/planner/family';
 import { GOAL, planName, won } from '@/lib/succession/tone';
 import { getMarketData, reportUrl } from '@/lib/succession/api';
 import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/components/succession/Results';
 import { Future, Optimal } from '@/components/succession/Model';
+import { Chooser, Space, Spectrum, Stress } from '@/components/succession/Frontier';
+import { chosen, firstStop, goals, stops } from '@/lib/succession/frontier';
 import r from '@/components/succession/succession.module.css';
 import GenerationMap, { generationTotals } from './GenerationMap';
 import { Num } from './FamilyStep';
@@ -18,7 +20,7 @@ import { usePlanner } from './Provider';
 import Recipients from './Recipients';
 import s from './planner.module.css';
 
-const TABS = [['why', '자세히'], ['future', '미래 확률'], ['optimal', '최적화'], ['deals', '거래'], ['all', '모든 방법'], ['when', '시점'], ['basis', '근거와 한계']] as const;
+const TABS = [['why', '자세히'], ['range', '최악~최고'], ['stress', '스트레스'], ['space', '가능한 범위'], ['future', '미래 확률'], ['optimal', '최적화'], ['deals', '거래'], ['all', '모든 방법'], ['when', '시점'], ['basis', '근거와 한계']] as const;
 
 export default function StrategyStep() {
   const p = usePlanner();
@@ -27,10 +29,13 @@ export default function StrategyStep() {
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('why');
   const [after, setAfter] = useState(true);
+  const [aim, setAim] = useState<{ goal: Goal; eps: number }>({ goal: 'tax', eps: 0.05 });
   const block = p.problems.filter((x) => x.level === 'block');
   const done = p.done;
   const showRules = !done || editing || !p.fresh;
   useEffect(() => { if (p.fresh) setEditing(false); }, [p.fresh, done]);
+  // 처음 조건에 맞는 방법이 없으면 방법이 나오는 가장 좁은 조건에서 시작한다
+  useEffect(() => { const x = done?.result.frontier; if (x) setAim({ goal: 'tax', eps: firstStop(x, 'tax') ?? x.shortfall }); }, [done]);
   // 휴대폰에서는 카드가 옆으로 이어진다. 고른 카드가 화면 안에 오게 한다
   const cards = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -45,7 +50,9 @@ export default function StrategyStep() {
   const res = done?.result;
   const plan = res && (res.plans.find((x) => x.id === p.planId && x.status !== 'rejected') ?? res.plans.find((x) => x.id === res.benchmark_id)!);
   const call = (q: PlanRow) => planName(q, res!.detail, res!.names, res!.benchmark_id);
-  const good = res ? new Set(res.recommendations.map((x) => x.plan_id).filter((id) => res.plans.some((q) => q.id === id && q.status === 'beneficial'))).size : 0;
+  const front = res?.frontier;
+  const tabs = TABS.filter(([k]) => front || !['range', 'stress', 'space'].includes(k));
+  const good = res ? new Set(goals(res).map((x) => x.plan_id).filter((id) => res.plans.some((q) => q.id === id && q.status === 'beneficial'))).size : 0;
   const isHold = !!plan && plan.id === res!.benchmark_id;
   const now = netWorth(res?.family ?? f);
   const then = plan && res ? res.detail[plan.id]?.worth_after : null;
@@ -75,13 +82,18 @@ export default function StrategyStep() {
 
       {res && plan && (<div style={p.fresh ? undefined : { opacity: 0.55 }}>
         <section className={s.section}>
-          <h2>무엇이 가장 중요하세요?</h2>
+          <h2>{front ? '조건을 정하면 가장 나은 방법을 골라요' : '무엇이 가장 중요하세요?'}</h2>
+          {front && <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>
+            {aim.eps > front.shortfall && chosen(front, aim.goal, front.shortfall) === null && <p className={r.caution}>돈이 모자랄 확률 {pct(front.shortfall)} 안에서는 방법이 없었어요.</p>}
+            <Chooser r={res} plan={plan} goal={aim.goal} eps={aim.eps} stops={stops(front)} onPick={pick}
+              set={(goal, eps) => { setAim({ goal, eps }); p.look(chosen(front, goal, eps)?.replace('HOLD', res.benchmark_id) ?? res.benchmark_id); }} /></div>}
+          {front && <h3 style={{ marginTop: 28 }}>다르게 보면</h3>}
           <div className={s.options} ref={cards}>
-            {res.recommendations.filter((x, i, xs) => x.plan_id && xs.findIndex((y) => y.plan_id === x.plan_id) === i).map((x) => {
+            {res.recommendations.filter((x) => !front || ['family_corporation', 'personal_only', 'conditional'].includes(x.slot)).filter((x, i, xs) => x.plan_id && xs.findIndex((y) => y.plan_id === x.plan_id) === i).map((x) => {
               const q = res.plans.find((y) => y.id === x.plan_id)!;
               return (
                 <button key={x.slot} type="button" className={s.option} aria-pressed={q.id === plan.id} onClick={() => p.look(q.id)}>
-                  <span>{res.recommendations.filter((y) => y.plan_id === x.plan_id).map((y) => GOAL[y.title] ?? y.title).join(', ')}</span><b>{call(q)}</b>
+                  <span>{res.recommendations.filter((y) => y.plan_id === x.plan_id && (!front || ['family_corporation', 'personal_only', 'conditional'].includes(y.slot))).map((y) => GOAL[y.title] ?? y.title).join(', ')}</span><b>{call(q)}</b>
                   <em>{q.id === res.benchmark_id ? '더 나은 방법이 없어요' : q.status === 'beneficial' ? <>세금 <strong>{signed(q.metrics.tax_vs_hold)}</strong> 순자산 <strong>{signed(q.metrics.wealth_vs_hold)}</strong></> : '추천하지 않아요'}</em>
                 </button>);
             })}
@@ -91,8 +103,8 @@ export default function StrategyStep() {
         <section className={s.section} id="answer" style={{ scrollMarginTop: 80 }}>
           <Answer plan={plan} name={call(plan)} hold={isHold} end={res.family.assumptions.base_year + res.family.assumptions.horizon} />
           <div className={s.next}><div><b>{isHold ? `방법 ${res.plans.length}가지를 비교했어요` : `미래 100가지 중 ${Math.round(plan.metrics.p_better_than_hold * 100)}가지에서 그대로 두는 것보다 나아요`}</b>
-            <p>가격, 금리, 상속 시점이 다른 미래 {res.meta.paths.toLocaleString()}가지에서 거래 조합을 {res.meta.evaluations.toLocaleString()}번 계산했어요.</p></div>
-            <div className={s.chips}><button type="button" className={s.plain} onClick={() => show('future')}>확률 보기</button><button type="button" className={s.plain} onClick={() => show('optimal')}>고른 과정 보기</button></div></div>
+            <p>가격, 금리, 상속 시점이 다른 미래 {res.meta.paths.toLocaleString()}가지에서 거래 조합을 {(res.meta.evaluations + (front?.search.simulations ?? 0)).toLocaleString()}번 계산했어요.</p></div>
+            <div className={s.chips}><button type="button" className={s.plain} onClick={() => show('future')}>확률 보기</button><button type="button" className={s.plain} onClick={() => show(front ? 'space' : 'optimal')}>고른 과정 보기</button></div></div>
           <div className={s.head} style={{ marginTop: 32 }}><h3>{isHold ? '지금 재산' : '재산이 이렇게 옮겨 가요'}</h3>
             {then && !isHold && <div className={s.chips} role="group" aria-label="비교 시점">
               <button type="button" className={s.chip} aria-pressed={!after} onClick={() => setAfter(false)}>지금</button>
@@ -103,9 +115,12 @@ export default function StrategyStep() {
 
         <CorporateDesign r={res} onPick={pick} />
 
-        <div className={s.tabs} role="tablist" id="more" style={{ scrollMarginTop: 72 }}>{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
+        <div className={s.tabs} role="tablist" id="more" style={{ scrollMarginTop: 72 }}>{tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
         <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>
           {tab === 'why' && <Summary r={res} plan={plan} />}
+          {front && tab === 'range' && <Spectrum key={plan.id} r={res} plan={plan} />}
+          {front && tab === 'stress' && <Stress r={res} plan={plan} />}
+          {front && tab === 'space' && <Space key={plan.id} r={res} plan={plan} goal={aim.goal} eps={aim.eps} onPick={pick} />}
           {tab === 'future' && <Future r={res} plan={plan} />}
           {tab === 'optimal' && <Optimal r={res} plan={plan} onPick={pick} />}
           {tab === 'deals' && <Structure r={res} plan={plan} />}
@@ -173,7 +188,7 @@ function Rules() {
         <label className={s.field}>앞으로의 세법
           <select value={p.opt.law_mode} onChange={(e) => p.setOpt({ ...p.opt, law_mode: e.target.value as 'current' | 'promulgated' })}><option value="promulgated">공포된 개정 반영</option><option value="current">지금 세법 유지</option></select></label>
         <label className={s.field}>계산 정밀도
-          <select value={p.opt.depth} onChange={(e) => p.setOpt({ ...p.opt, depth: e.target.value as 'quick' | 'standard' })}><option value="standard">표준 (1분 안팎)</option><option value="quick">빠르게</option></select></label>
+          <select value={p.opt.depth} onChange={(e) => p.setOpt({ ...p.opt, depth: e.target.value as 'quick' | 'standard' })}><option value="standard">표준 (1~2분)</option><option value="quick">빠르게</option></select></label>
         <details className={s.more}><summary>다른 가정</summary><div className={s.grid}>
           <Num label="할인율 (%)" value={f.assumptions.discount_rate} scale={0.01} step={0.5} onChange={(v) => ass({ discount_rate: v ?? 0 })} />
           <label className={s.field}>사망 시점<select value={String(f.assumptions.mortality ?? 'life_table')} onChange={(e) => ass({ mortality: e.target.value })}><option value="life_table">생명표대로</option><option value="stress">평균보다 이르게</option></select></label>

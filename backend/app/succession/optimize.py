@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from itertools import permutations
 from time import time
+from typing import Callable
 
 import numpy as np
 
@@ -83,7 +84,7 @@ def measure(r: Result, bench: Result, s: Settings) -> dict:
     }
 
 
-STEP = {"borrow": 0, "sell": 1, "found_corp": 2, "contribute": 2.3, "capital_increase": 2.5, "merge": 2.7, "capital_reduction": 2.9, "exchange": 3, "gift_asset": 4, "gift_cash": 5, "family_loan": 6,
+STEP = {"borrow": 0, "sell": 1, "found_corp": 2, "contribute": 2.3, "capital_increase": 2.5, "merge": 2.7, "capital_reduction": 2.9, "exchange": 3, "gift_asset": 4, "gift_cash": 5, "repay": 5.5, "family_loan": 6,
         "related_sale": 7, "invest": 9}
 
 
@@ -613,7 +614,8 @@ class Optimizer:
         r = self._simulate(plan, self.mk)
         return Evaluated(plan, r, measure(r, bench, self.s), f + check_result(plan, r, bench))
 
-    def run(self, extra: list[Plan] = ()) -> dict:
+    def run(self, extra: list[Plan] = (), late: Callable[[], list[Plan]] = list) -> dict:
+        """extra는 재원까지 붙여 보는 사용자 계획, late는 탐색이 끝난 뒤에 받는 다른 엔진의 답이다."""
         bench = self._simulate(Plan(id="T-S01", code="S01", name="현재 구조 유지·상속"), self.mk)
         small = self._simulate(Plan(id="B", name="B"), self.search_mk)
         plans = [self.fund(p, small) for p in template_plans(self.fam)] + list(extra)
@@ -621,7 +623,7 @@ class Optimizer:
         found = self.search()
         beam = {"method": "BEAM", "evaluations": self.evaluations - n, "seconds": round(time() - t, 1)}
         extra_plans, methods = self.lab(small)
-        ev = [self.evaluate(p, bench) for p in plans + found + extra_plans]
+        ev = [self.evaluate(p, bench) for p in plans + found + extra_plans + late()]
         beam["plan_id"] = max((e for e in ev if not e.rejected and e.plan.id.startswith("O-")), key=lambda e: e.metrics["utility"], default=ev[0]).plan.id
         methods = [beam, *methods]
         elder = _elder(self.fam)
@@ -722,7 +724,7 @@ def pareto(items: list[Evaluated]) -> list[str]:
 
 
 VERB = {"gift_asset": "증여", "gift_cash": "현금증여", "sell": "매각", "related_sale": "가족매매", "exchange": "교환",
-        "family_loan": "대여", "found_corp": "법인설립", "invest": "투자", "borrow": "담보대출", "capital_increase": "증자",
+        "family_loan": "대여", "found_corp": "법인설립", "invest": "투자", "borrow": "담보대출", "repay": "대출 상환", "capital_increase": "증자",
         "contribute": "현물출자", "capital_reduction": "주식소각(감자)", "merge": "합병"}
 NEW_CORPS = {CORP: "가족법인", "HC": "지주회사", "IC": "투자법인"}
 
