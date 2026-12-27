@@ -1,7 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Asset } from '@/lib/succession/types';
 import { eok, pct, signed } from '@/lib/succession/format';
 import { heirsFirst, netWorth } from '@/lib/planner/family';
@@ -26,6 +26,12 @@ export default function StrategyStep() {
   const done = p.done;
   const showRules = !done || editing || !p.fresh;
   useEffect(() => { if (p.fresh) setEditing(false); }, [p.fresh, done]);
+  // 휴대폰에서는 카드가 옆으로 이어진다. 고른 카드가 화면 안에 오게 한다
+  const cards = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = cards.current, on = box?.querySelector<HTMLElement>("[aria-pressed='true']");
+    if (box && on && box.scrollWidth > box.clientWidth) box.scrollLeft = on.offsetLeft - box.offsetLeft - 16;
+  }, [done]);
 
   if (block.length) return (
     <><h1>가족과 자산을 먼저 채워 주세요</h1><ul className={s.list} style={{ marginTop: 16 }}>{block.map((b) => <li key={b.text}>{b.text}</li>)}</ul>
@@ -46,7 +52,8 @@ export default function StrategyStep() {
 
       {showRules ? <Rules /> : (
         <div className={s.sum}><span>{summary(f.assets)}, {f.assumptions.horizon}년 기준, {p.opt.law_mode === 'promulgated' ? '공포된 개정 세법 반영' : '현행 세법 유지'}</span>
-          <button type="button" className={s.quiet} onClick={() => setEditing(true)}>조건 바꾸기</button></div>)}
+          <span className={s.links}>{done && p.fresh && <a className={s.quiet} href={reportUrl(done.job)} download>PDF 보고서</a>}
+            <button type="button" className={s.quiet} onClick={() => setEditing(true)}>조건 바꾸기</button></span></div>)}
 
       {showRules && <div className={s.bar}>
         <button type="button" className={s.primary} disabled={!!p.stage} onClick={() => p.run()}>{p.stage ? `계산 중: ${p.stage}` : res ? '이 조건으로 다시 계산' : '전략 계산하기'}</button>
@@ -57,7 +64,7 @@ export default function StrategyStep() {
       {res && plan && (<div style={p.fresh ? undefined : { opacity: 0.55 }}>
         <section className={s.section}>
           <h2>목적에 맞는 전략</h2>
-          <div className={s.options}>
+          <div className={s.options} ref={cards}>
             {res.recommendations.filter((x) => x.plan_id).map((x) => {
               const q = res.plans.find((y) => y.id === x.plan_id)!;
               return (
@@ -78,7 +85,7 @@ export default function StrategyStep() {
           <p className={s.note}>{then ? '오늘 가격 그대로 계획한 거래만 했을 때의 순자산입니다. 상속은 넣지 않았습니다.' : '가격 조건이 붙은 전략이라 거래 뒤의 모습은 미리 정할 수 없습니다.'}</p>
         </section>
 
-        <div className={s.tabs} role="tablist">{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>)}</div>
+        <div className={s.tabs} role="tablist">{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
         <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>
           {tab === 'why' && <Summary r={res} plan={plan} />}
           {tab === 'deals' && <Structure r={res} plan={plan} />}
@@ -88,14 +95,13 @@ export default function StrategyStep() {
         </div>
 
         <div className={s.dock}>
-          <p><b>{isHold ? '그대로 보유' : plan.name}</b><br />{isHold ? '비교 기준입니다. 실행할 거래가 없습니다.' : `세금 ${signed(plan.metrics.tax_vs_hold)}, 순자산 ${signed(plan.metrics.wealth_vs_hold)}, 자금부족 확률 ${pct(plan.metrics.p_shortfall)}`}</p>
+          <p><b>{isHold ? '그대로 보유' : plan.name}</b><span>{isHold ? '실행할 거래가 없습니다' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 자금부족 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
           <div className={s.chips}>
-            <a className={s.plain} href={reportUrl(done!.job)} download>PDF 보고서</a>
             <button type="button" className={s.primary} disabled={isHold || !p.fresh || plan.status !== 'beneficial'} onClick={async () => {
               const old = p.selection;
               if (old && old.plan.id !== plan.id && Object.values(old.progress).some((x) => x.done) && !window.confirm('지금 실행 중인 계획의 완료 표시가 사라집니다. 새 계획으로 바꿀까요?')) return;
               await p.choose(plan); router.push(`${p.base}/execute`); window.scrollTo({ top: 0 });
-            }}>이 전략으로 실행 계획 만들기</button></div>
+            }}>실행 계획 만들기</button></div>
         </div>
       </div>)}
 

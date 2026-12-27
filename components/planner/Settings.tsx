@@ -7,6 +7,7 @@ import type { RuleRow } from '@/lib/succession/types';
 import { RULE_STATUS } from '@/lib/succession/format';
 import { LawApi } from '@/components/succession/Results';
 import { usePlanner } from './Provider';
+import Table from '@/components/succession/Table';
 import s from './planner.module.css';
 
 const OLD = [['/dashboard/scenarios', '시나리오 비교', '저장해 둔 시나리오를 볼 수 있습니다'], ['/dashboard/strategy', '심화 전략', '공익법인, 단계별 증여, 회수 전략'],
@@ -60,8 +61,8 @@ export default function Settings() {
         <h2>계산에 쓰는 세법</h2>
         <p className={s.note}>원문 대조는 법령 원문과 숫자를 맞춰 봤다는 뜻입니다. 세무사 검토를 마친 규칙은 아직 없습니다.</p>
         <LawApi />
-        <details className={s.more}><summary>적용 중인 규칙 {rules.length}개 보기</summary><div className={s.scroll}><table className={s.table}><thead><tr><th>법령</th><th style={{ textAlign: 'left' }}>조문</th><th>시행일</th><th>검증</th></tr></thead>
-          <tbody>{rules.map((q) => <tr key={`${q.rule_id}${q.version}`}><td>{q.law}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{q.article}</td><td>{q.effective_from}</td><td>{RULE_STATUS[q.status]}</td></tr>)}</tbody></table></div></details>
+        <details className={s.more}><summary>적용 중인 규칙 {rules.length}개 보기</summary><Table scroll={s.scroll} table={s.table}><thead><tr><th>법령</th><th style={{ textAlign: 'left' }}>조문</th><th>시행일</th><th>검증</th></tr></thead>
+          <tbody>{rules.map((q) => <tr key={`${q.rule_id}${q.version}`}><td>{q.law}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{q.article}</td><td>{q.effective_from}</td><td>{RULE_STATUS[q.status]}</td></tr>)}</tbody></Table></details>
       </section>
       <section className={s.section}>
         <h2>예전 화면</h2>

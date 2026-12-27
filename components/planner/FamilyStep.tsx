@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Asset, Corporation, Family, Holding, Member } from '@/lib/succession/types';
 import { EOK, eok } from '@/lib/succession/format';
 import { netWorth, removeParty, type Issue } from '@/lib/planner/family';
@@ -8,12 +8,12 @@ import GenerationMap from './GenerationMap';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 
-export function Num({ label, value, onChange, scale = 1, step = 1, optional = false }: {
-  label: string; value: number | null; onChange: (v: number | null) => void; scale?: number; step?: number; optional?: boolean;
+export function Num({ label, value, onChange, scale = 1, step = 1, optional = false, minus = false }: {
+  label: string; value: number | null; onChange: (v: number | null) => void; scale?: number; step?: number; optional?: boolean; minus?: boolean;
 }) {
   return (
     <label className={s.field}>{label}
-      <input type="number" step={step} inputMode="decimal" defaultValue={value == null ? '' : +(value / scale).toFixed(6)} key={`${label}${value}`} placeholder={optional ? '미입력' : undefined}
+      <input type="number" step={step} inputMode={minus ? undefined : 'decimal'} defaultValue={value == null ? '' : +(value / scale).toFixed(6)} key={`${label}${value}`} placeholder={optional ? '미입력' : undefined}
         onBlur={(e) => {
           const t = e.target.value.trim();
           const v = t === '' ? (optional ? null : 0) : Number(t) * scale;
@@ -96,7 +96,7 @@ export default function FamilyStep() {
         <div className={s.head}><h2>가족</h2>{f.members.length > 0 && <p className={s.note}>이름을 누르면 고치거나, 배우자·자녀·부모를 이어서 추가할 수 있습니다.</p>}</div>
         {f.members.length === 0 ? <div className={s.bar}><button type="button" className={s.primary} onClick={() => add('first')}>본인부터 추가하기</button></div>
           : <GenerationMap family={f} worth={worth} selected={person?.id} onPick={toggle} />}
-        {person && <PersonEditor key={person.id} m={person} f={f} set={(x) => setMember(person.id, x)} edit={p.edit} add={(k) => add(k, person)} remove={() => remove(person.id)} full={f.members.length >= 12} />}
+        {person && <PersonEditor key={person.id} m={person} f={f} set={(x) => setMember(person.id, x)} edit={p.edit} add={(k) => add(k, person)} remove={() => remove(person.id)} close={() => setOpen('')} full={f.members.length >= 12} />}
       </section>
 
       {f.members.length > 0 && <section className={s.section}>
@@ -148,9 +148,12 @@ export default function FamilyStep() {
 const debt = (a: Asset) => a.holdings.reduce((x, h) => x + h.loan + h.deposit, 0);
 const Issues = ({ xs }: { xs: Issue[] }) => <ul className={s.list}>{xs.map((x) => <li key={x.text}>{x.text}</li>)}</ul>;
 
-function PersonEditor({ m, f, set, edit, add, remove, full }: {
-  m: Member; f: Family; set: (x: Partial<Member>) => void; edit: (f: Family) => void; add: (k: 'spouse' | 'child' | 'parent') => void; remove: () => void; full: boolean;
+function PersonEditor({ m, f, set, edit, add, remove, close, full }: {
+  m: Member; f: Family; set: (x: Partial<Member>) => void; edit: (f: Family) => void; add: (k: 'spouse' | 'child' | 'parent') => void; remove: () => void; close: () => void; full: boolean;
 }) {
+  // 휴대폰에서는 입력칸이 지도 아래 화면 밖에 열리므로 그 자리로 옮겨 준다
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (window.matchMedia('(max-width: 760px)').matches) box.current?.scrollIntoView({ block: 'start' }); }, []);
   const others: [string, string][] = [['', '없음'], ...f.members.filter((x) => x.id !== m.id).map((x) => [x.id, x.name] as [string, string])];
   const setSpouse = (id: string) => edit({ ...f, members: f.members.map((x) => {
     if (x.id === m.id) return { ...x, spouse_id: id || null };
@@ -159,7 +162,7 @@ function PersonEditor({ m, f, set, edit, add, remove, full }: {
   }) });
   const setParent = (k: number, id: string) => { const q = [m.parent_ids[0] ?? '', m.parent_ids[1] ?? '']; q[k] = id; set({ parent_ids: Array.from(new Set(q.filter(Boolean))) }); };
   return (
-    <div className={s.editor}>
+    <div className={s.editor} ref={box}>
       <div className={s.head}><h3>{m.name}</h3>
         <div className={s.chips}>
           {!m.spouse_id && <button type="button" className={`${s.plain} ${s.small}`} disabled={full} onClick={() => add('spouse')}>배우자 추가</button>}
@@ -180,7 +183,8 @@ function PersonEditor({ m, f, set, edit, add, remove, full }: {
         <Pick label="부모 2" value={m.parent_ids[1] ?? ''} onChange={(v) => setParent(1, v)} items={others} />
         <Num label="혼인(예정) 연도" value={m.marriage_year} optional onChange={(v) => set({ marriage_year: v || null })} />
       </div>
-      <button type="button" className={s.quiet} style={{ marginTop: 12 }} onClick={remove}>이 구성원 지우기</button>
+      <div className={s.bar}><button type="button" className={s.plain} onClick={close}>닫기</button>
+        <button type="button" className={s.quiet} onClick={remove}>이 구성원 지우기</button></div>
     </div>);
 }
 
@@ -196,7 +200,7 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
         <Num label="시장가격 (억)" value={a.market_value} scale={EOK} step={0.5} onChange={(v) => set({ market_value: v || a.market_value })} />
         {a.kind !== 'financial' && <Num label="세법상 평가액 (억)" value={a.tax_value} scale={EOK} step={0.5} optional onChange={(v) => set({ tax_value: v || null })} />}
         {a.kind === 'financial' ? <Num label="연 이자·배당 (%)" value={Number(a.income_yield ?? 0)} scale={0.01} step={0.5} onChange={(v) => set({ income_yield: v ?? 0 })} />
-          : <Num label={a.kind === 'business' ? '연 영업이익 (억)' : '연 임대수입 (억)'} value={a.annual_rent} scale={EOK} step={0.1} onChange={(v) => set({ annual_rent: v ?? 0 })} />}
+          : <Num label={a.kind === 'business' ? '연 영업이익 (억)' : '연 임대수입 (억)'} value={a.annual_rent} scale={EOK} step={0.1} minus={a.kind === 'business'} onChange={(v) => set({ annual_rent: v ?? 0 })} />}
         {estate && <Num label="연 보유세 (억)" value={a.annual_holding_tax} scale={EOK} step={0.01} optional onChange={(v) => set({ annual_holding_tax: v })} />}
       </div>
       {a.kind === 'land' && <div style={{ marginTop: 8 }}><Check label="비사업용 토지 (양도세가 무거워집니다)" on={a.non_business_land} set={(v) => set({ non_business_land: v })} /></div>}
@@ -224,7 +228,7 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
         <summary>가격 가정과 비용</summary>
         <p className={s.note}>상승률은 전망이 아니라 비교를 위한 가정입니다.</p>
         <div className={s.grid}>
-          <Num label="연 상승률 (%)" value={a.price.mu} scale={0.01} step={0.5} onChange={(v) => set({ price: { ...a.price, mu: v ?? 0 } })} />
+          <Num label="연 상승률 (%)" value={a.price.mu} scale={0.01} step={0.5} minus onChange={(v) => set({ price: { ...a.price, mu: v ?? 0 } })} />
           <Num label="연 변동성 (%)" value={a.price.sigma} scale={0.01} step={1} onChange={(v) => set({ price: { ...a.price, sigma: v ?? 0 } })} />
           <Num label="연 유지비 (억)" value={a.annual_expense} scale={EOK} step={0.01} onChange={(v) => set({ annual_expense: v ?? 0 })} />
           <Num label="대출금리 (%)" value={a.loan_rate} scale={0.01} step={0.1} onChange={(v) => set({ loan_rate: v ?? 0 })} />
@@ -248,7 +252,7 @@ function CorpEditor({ c, f, parties, edit, remove }: { c: Corporation; f: Family
         <Num label="설립연도" value={c.founded_year} onChange={(v) => set({ founded_year: v || c.founded_year })} />
         <Num label="법인 현금 (억)" value={c.cash} scale={EOK} step={0.1} onChange={(v) => set({ cash: v ?? 0 })} />
         <Num label="납입자본금 (억)" value={c.paid_in} scale={EOK} step={0.1} onChange={(v) => set({ paid_in: v || c.paid_in })} />
-        {['작년 순손익 (억)', '2년 전 순손익 (억)', '3년 전 순손익 (억)'].map((t, k) => <Num key={t} label={t} value={c.past_net_income[k]} scale={EOK} step={0.1}
+        {['작년 순손익 (억)', '2년 전 순손익 (억)', '3년 전 순손익 (억)'].map((t, k) => <Num key={t} label={t} value={c.past_net_income[k]} scale={EOK} step={0.1} minus
           onChange={(v) => set({ past_net_income: c.past_net_income.map((q, j) => (j === k ? v ?? 0 : q)) })} />)}
       </div>
       <div className={s.bar} style={{ marginTop: 8 }}>

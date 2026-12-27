@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { eok, pct } from '@/lib/succession/format';
 import { tasks, type Task } from '@/lib/planner/tasks';
 import { usePlanner } from './Provider';
+import Table from '@/components/succession/Table';
 import s from './planner.module.css';
 
 const day = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return `${y}년 ${m}월 ${d}일`; };
@@ -78,9 +79,9 @@ function Item({ t }: { t: Task }) {
         {debt > 1e6 && ['burdened_gift', 'gift_asset', 'related_sale', 'exchange'].includes(t.tx.kind) && <p className={s.note}>빚 {eok(debt)}을 함께 넘깁니다.</p>}
         {(t.dues.length > 0) && <label className={s.field}>실행한 날 (기한 계산용)
           <input type="date" value={st.date ?? ''} onChange={(e) => p.progress(t.key, { date: e.target.value || undefined })} /></label>}
-        {t.dues.length > 0 && <div className={s.scroll}><table className={s.table}>
+        {t.dues.length > 0 && <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>낼 세금</th><th>금액</th><th>신고하는 사람</th><th>기한</th></tr></thead>
-          <tbody>{t.dues.map((d) => <tr key={d.tax}><td>{d.tax}</td><td>{eok(d.amount, 2)}</td><td>{d.who}</td><td>{d.date ? day(d.date) : d.rule}{d.date && <small>{d.rule}</small>}</td></tr>)}</tbody></table></div>}
+          <tbody>{t.dues.map((d) => <tr key={d.tax}><td>{d.tax}</td><td>{eok(d.amount, 2)}</td><td>{d.who}</td><td>{d.date ? day(d.date) : d.rule}{d.date && <small>{d.rule}</small>}</td></tr>)}</tbody></Table>}
         {t.prepare.length > 0 && <><h3 style={{ marginTop: 16 }}>준비할 것</h3><ul className={s.list}>{t.prepare.map((q) => <li key={q}>{q}</li>)}</ul></>}
       </div>
     </div>);

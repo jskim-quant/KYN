@@ -80,5 +80,13 @@
   .grid { grid-template-columns: 1fr 1fr; }
   .table :is(th, td):first-child { min-width: 128px; }
   .bar > * { flex: 1 1 140px; }
+  .field input, .field select { font-size: 16px; min-height: 48px; }
+  .check { min-height: 44px; }
+  .section { padding: 28px 0; }
+  .own { grid-template-columns: 1fr; gap: 4px; }
+  .own .stack { margin-bottom: 10px; }
+  .tight :is(th, td) { padding-left: 6px; padding-right: 0; }
+  .tight :is(th, td):first-child { min-width: 96px; }
+  .table :is(button, a) { min-height: 44px; display: inline-flex; align-items: center; }
 }
 @media print { .tabs, .bar { display: none; } }

@@ -205,9 +205,9 @@
 .lp { min-height: 100vh; display: flex; flex-direction: column; font-family: var(--sans); background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; word-break: keep-all; }
 .lp-nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 48px; border-bottom: 1px solid var(--line); background: var(--bg); position: relative; z-index: 5; }
 .lp-nav-right { display: flex; align-items: center; gap: 22px; }
-.lp-navlink { font-size: 14px; color: var(--ink-soft); text-decoration: none; font-weight: 500; }
+.lp-navlink { font-size: 14px; color: var(--ink-soft); text-decoration: none; font-weight: 500; padding: 12px 0; }
 .lp-navlink:hover { color: var(--ink); }
-.lp-btn-sm { font-size: 14px; font-weight: 500; padding: 10px 20px; text-decoration: none; border: 1px solid var(--line-strong); color: var(--ink); transition: border-color .18s; }
+.lp-btn-sm { font-size: 14px; font-weight: 500; padding: 12px 20px; text-decoration: none; border: 1px solid var(--line-strong); color: var(--ink); transition: border-color .18s; }
 .lp-btn-sm:hover { border-color: var(--ink); }
 .kyn-wordmark {
   font-family: var(--serif);

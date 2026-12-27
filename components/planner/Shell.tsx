@@ -60,8 +60,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       {p.demo && <div className={s.strip}><div>
-        <span>합성 데이터로 둘러보는 화면입니다. 고친 내용은 저장되지 않습니다.</span>
-        <label>사례 <select onChange={(e) => p.loadDemo(e.target.value)} defaultValue="base" style={{ minHeight: 36, font: 'inherit', marginLeft: 6 }}>
+        <span>합성 데이터입니다. 고친 내용은 저장되지 않습니다.</span>
+        <label className={s.pick}>사례 <select onChange={(e) => p.loadDemo(e.target.value)} defaultValue="base">
           <option value="base">토지와 상가를 가진 3대 가족</option><option value="corporate">법인 두 개를 가진 가족</option></select></label>
       </div></div>}
       {old && <div className={s.strip}><div>

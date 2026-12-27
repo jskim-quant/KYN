@@ -5,6 +5,7 @@ import { generations, netWorth } from '@/lib/planner/family';
 import { josa, tasks } from '@/lib/planner/tasks';
 import GenerationMap from './GenerationMap';
 import { usePlanner } from './Provider';
+import Table from '@/components/succession/Table';
 import s from './planner.module.css';
 
 export default function Overview() {
@@ -44,18 +45,18 @@ export default function Overview() {
 
       {snap && seniors.length > 0 && <section className={s.section}>
         <h2>먼저 사망하는 사람에 따라</h2>
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>먼저 사망</th><th>첫 상속세</th><th>배우자 상속까지 합계</th><th>상속재산 중 현금·금융</th><th>첫 상속 때 모자라는 돈</th></tr></thead>
           <tbody>{seniors.map((d) => <tr key={d.id}><td>{d.name}{top.includes(d.id) ? '' : <small>아랫세대</small>}</td><td>{eok(d.tax)}</td><td>{d.spouse_id ? eok(d.tax_both) : '-'}</td>
-            <td>{eok(d.liquid)}</td><td className={d.gap > 0 ? s.bad : ''}>{d.gap > 0 ? eok(d.gap) : '없음'}</td></tr>)}</tbody></table></div>
+            <td>{eok(d.liquid)}</td><td className={d.gap > 0 ? s.bad : ''}>{d.gap > 0 ? eok(d.gap) : '없음'}</td></tr>)}</tbody></Table>
         <p className={s.note}>모자라는 돈은 상속재산에 든 현금과 금융자산만으로 세금을 낼 때 기준입니다. 상속세는 10년까지 나눠 낼 수도 있습니다.</p>
       </section>}
 
       {snap && snap.sales.some((x) => x.tax > 0) && <section className={s.section}>
         <h2>팔아서 세금을 마련한다면</h2>
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>자산</th><th>시장가격</th><th>양도세</th><th>세금 내고 남는 돈</th></tr></thead>
-          <tbody>{snap.sales.filter((x) => x.tax > 0).map((x) => <tr key={x.asset + x.owner}><td>{nameOf(x.asset)}<small>{name(x.owner)} 몫</small></td><td>{eok(x.value)}</td><td>{eok(x.tax)}</td><td>{eok(x.value - x.tax)}</td></tr>)}</tbody></table></div>
+          <tbody>{snap.sales.filter((x) => x.tax > 0).map((x) => <tr key={x.asset + x.owner}><td>{nameOf(x.asset)}<small>{name(x.owner)} 몫</small></td><td>{eok(x.value)}</td><td>{eok(x.tax)}</td><td>{eok(x.value - x.tax)}</td></tr>)}</tbody></Table>
         <p className={s.note}>빚을 갚거나 중개료를 내기 전 금액입니다.</p>
       </section>}
     </>

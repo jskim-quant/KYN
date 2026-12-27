@@ -102,7 +102,12 @@ button.person { cursor: pointer; }
 .option > b { font-weight: 700; line-height: 1.5; }
 .option > em { font-style: normal; font-size: 14px; font-variant-numeric: tabular-nums; margin-top: auto; }
 .dock { position: sticky; bottom: 0; z-index: 20; background: var(--bg); border-top: 1px solid var(--ink); margin: 56px 0 0; padding: 12px 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 24px; }
-.dock p { margin: 0; font-size: 14px; max-width: 46em; }
+.dock p { margin: 0; font-size: 14px; max-width: 46em; min-width: 0; }
+.dock p > * { display: block; }
+.dock i { font-style: normal; }
+.links { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pick select { font: inherit; min-height: 36px; min-width: 0; color: var(--ink); background: var(--bg); border: 1px solid var(--line-strong); padding: 0 6px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 .two > * { min-width: 0; }
 
@@ -119,29 +124,61 @@ button.person { cursor: pointer; }
 .taskBody .field { max-width: 180px; margin-top: 12px; }
 
 @media (max-width: 760px) {
-  .page { padding: 28px 16px 140px; }
+  .page { --bar: calc(60px + env(safe-area-inset-bottom)); padding: 28px max(16px, env(safe-area-inset-right)) calc(var(--bar) + 40px) max(16px, env(safe-area-inset-left)); }
   .page h1 { font-size: 26px; }
+  .section { margin-top: 44px; }
+
+  /* 엄지로 누르는 크기, 그리고 iPhone이 입력칸을 확대하지 않는 글자 크기 */
+  .small, .chip, .check, .mark, .pick select { min-height: 44px; }
+  .mark { display: flex; align-items: center; }
+  .field input, .field select, .pick select { font-size: 16px; min-height: 48px; }
+  .check input { width: 22px; height: 22px; }
+  .chip { padding: 0 14px; }
+
   .topRow { padding: 0 16px; height: 56px; justify-content: space-between; }
-  .nav { position: fixed; left: 0; right: 0; bottom: 0; height: 60px; background: var(--bg); border-top: 1px solid var(--line-strong); gap: 0; z-index: 50; padding-bottom: env(safe-area-inset-bottom); }
+  .nav { position: fixed; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: calc(60px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line-strong); gap: 0; z-index: 50; padding-bottom: env(safe-area-inset-bottom); }
   .nav a { flex: 1; justify-content: center; border-bottom: 0; }
   .nav a[aria-current='page'] { border-top-color: var(--gold); }
   .strip > div { padding: 8px 16px; }
+
   .gen { grid-template-columns: 1fr; }
   .genName { padding: 12px 0 0; display: flex; gap: 10px; align-items: baseline; }
   .lane { padding: 8px 0 14px; gap: 6px; }
-  .person { min-width: 64px; padding: 6px 8px; }
-  .facts { grid-template-columns: 1fr; gap: 12px; }
-  .row { grid-template-columns: 1fr auto; }
+  .person { min-width: 64px; min-height: 58px; padding: 6px 8px; }
+  .facts { grid-template-columns: 1fr 1fr; gap: 16px; }
+  .next { padding: 20px 16px; margin-top: 28px; }
+  .next .primary { width: 100%; justify-content: center; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
   .row > :nth-child(3) { grid-column: 1; }
+  .row > :nth-child(2), .row > :last-child { text-align: right; }
   .row > :last-child { grid-column: 2; }
-  .rule { grid-template-columns: 1fr; padding: 16px 0; }
-  .two { grid-template-columns: 1fr; }
-  .editor { padding: 16px; }
+  .editor { padding: 16px; scroll-margin-top: 68px; }
   .grid { grid-template-columns: 1fr 1fr; }
-  .dock { bottom: 60px; }
-  .taskBody { margin-left: 0; }
-  .taskBody .table :is(th, td) { white-space: normal; padding: 10px 6px; min-width: 0; word-break: keep-all; }
+  .grid .field { justify-content: flex-end; }
+
+  .rule { grid-template-columns: 1fr; padding: 16px 0; gap: 10px; }
+  .rule .chips:last-child { gap: 0 24px; }
+  .bar > .field { flex: 1 1 140px; }
+  .bar > .primary { flex: 1 1 100%; justify-content: center; }
+  .two { grid-template-columns: 1fr; }
+
+  /* 전략 카드는 옆으로 넘겨 본다. 다음 카드가 조금 보이게 해서 더 있다는 것을 알린다 */
+  .options { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 16px; gap: 8px; margin: 14px -16px 0; padding: 0 16px 4px; border-top: 0; }
+  .option { flex: 0 0 78%; scroll-snap-align: start; border: 1px solid var(--line-strong); padding: 14px; }
+  .option[aria-pressed='true'] { border-color: var(--ink); }
+  .tabs { margin: 32px -16px 0; padding: 0 16px; gap: 20px; }
+  .dock { bottom: var(--bar); margin: 40px -16px 0; padding: 8px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .dock p { font-size: 13px; line-height: 1.5; }
+  .dock p > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dock p > span { white-space: nowrap; }
+  .dock i { display: none; }
+  .dock .primary { padding: 0 14px; font-size: 14px; }
+
   .year { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .taskHead { min-height: 44px; }
+  .taskHead input { width: 24px; height: 24px; margin: 0; }
+  .taskBody { margin-left: 0; }
+  .taskBody .field { max-width: none; }
   .table :is(th, td) { padding-left: 8px; padding-right: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .person, .rest { transition: none; } }

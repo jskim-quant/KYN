@@ -4,6 +4,7 @@ import type { Analysis, CorpResult, PlanRow, StoppingResult, Transaction } from 
 import { getLawStatus, runCorporate, runStopping, type LawStatus } from '@/lib/succession/api';
 import { EOK, eok, KIND_LABEL, pct, RULE_STATUS, signed, TAX_LABEL } from '@/lib/succession/format';
 import { FanCompare, Ownership, TradeOff, TransactionGraph, type GraphEdge } from './charts';
+import Table from './Table';
 import s from './succession.module.css';
 
 const STATUS: Record<PlanRow['status'], [string, string]> = {
@@ -56,10 +57,10 @@ export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
 
       <section className={s.section}>
         <h2>어떤 세금이 바뀌나</h2>
-        <div className={s.scroll}><table className={s.table}>
-          <thead><tr><th>세목 (명목 기대값)</th><th>현재 구조 유지</th><th>보고 있는 전략</th><th>차이</th></tr></thead>
+        <Table scroll={s.scroll} table={`${s.table} ${s.tight}`} stack={false}>
+          <thead><tr><th>세목 (명목 기대값)</th><th>그대로 보유</th><th>이 전략</th><th>차이</th></tr></thead>
           <tbody>{types.map((k) => <tr key={k}><td>{TAX_LABEL[k]}</td><td>{eok(b.tax_by_type[k] ?? 0)}</td><td>{eok(m.tax_by_type[k] ?? 0)}</td><td>{signed((m.tax_by_type[k] ?? 0) - (b.tax_by_type[k] ?? 0))}</td></tr>)}</tbody>
-        </table></div>
+        </Table>
       </section>
     </>
   );
@@ -68,6 +69,8 @@ export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
 export function Compare({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPick: (id: string) => void }) {
   const ok = useMemo(() => r.plans.filter((p) => p.status !== 'rejected').sort((a, b) => a.metrics.tax_pv - b.metrics.tax_pv), [r]);
   const out = r.plans.filter((p) => p.status === 'rejected');
+  const [all, setAll] = useState(false);
+  const rows = ok.filter((p, i) => all || i < 10 || p.id === plan.id || p.id === r.benchmark_id);
   return (
     <>
       <section className={s.section}>
@@ -77,29 +80,30 @@ export function Compare({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
       </section>
       <section className={s.section}>
         <h2>전체 전략</h2>
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>전략</th><th>총세금</th><th>순자산</th><th>유지 대비</th><th>하위 5%</th><th>자금부족</th><th>판정</th></tr></thead>
-          <tbody>{ok.map((p) => (
+          <tbody>{rows.map((p) => (
             <tr key={p.id} data-on={p.id === plan.id}>
               <td><button onClick={() => onPick(p.id)}>{p.name}</button></td><td>{eok(p.metrics.tax_pv)}</td><td>{eok(p.metrics.wealth_mean)}</td>
               <td>{signed(p.metrics.wealth_vs_hold)}</td><td>{eok(p.metrics.wealth.p5)}</td><td>{pct(p.metrics.p_shortfall)}</td>
               <td className={`${s.tag} ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</td>
-            </tr>))}</tbody></table></div>
+            </tr>))}</tbody></Table>
+        {rows.length < ok.length && <button type="button" className={s.plain} style={{ marginTop: 16 }} onClick={() => setAll(true)}>나머지 {ok.length - rows.length}개 보기</button>}
       </section>
       {r.robustness.length > 0 && (
         <section className={s.section}>
           <h2>가정이 틀렸을 때</h2>
           <p className={s.note}>균형 전략에서 같은 상황의 보유 전략을 뺀 값입니다.</p>
-          <div className={s.scroll}><table className={s.table}>
+          <Table scroll={s.scroll} table={s.table}>
             <thead><tr><th>상황</th><th>순자산 차이</th><th>세금 차이</th></tr></thead>
-            <tbody>{r.robustness.map((x) => <tr key={x.case}><td>{x.case}</td><td>{signed(x.wealth_vs_hold)}</td><td>{signed(x.tax_vs_hold)}</td></tr>)}</tbody></table></div>
+            <tbody>{r.robustness.map((x) => <tr key={x.case}><td>{x.case}</td><td>{signed(x.wealth_vs_hold)}</td><td>{signed(x.tax_vs_hold)}</td></tr>)}</tbody></Table>
         </section>)}
       {r.sequence.length > 0 && (
         <section className={s.section}>
           <h2>거래 순서를 바꾸면</h2>
-          <div className={s.scroll}><table className={s.table}>
+          <Table scroll={s.scroll} table={s.table}>
             <thead><tr><th>순서</th><th>총세금</th><th>순자산</th></tr></thead>
-            <tbody>{r.sequence.map((x, i) => <tr key={i} data-on={x.is_current}><td>{x.order.join(' → ')}</td><td>{eok(x.tax_pv)}</td><td>{eok(x.wealth)}</td></tr>)}</tbody></table></div>
+            <tbody>{r.sequence.map((x, i) => <tr key={i} data-on={x.is_current}><td>{x.order.join(' → ')}</td><td>{eok(x.tax_pv)}</td><td>{eok(x.wealth)}</td></tr>)}</tbody></Table>
         </section>)}
       {out.length > 0 && (
         <section className={s.section}>
@@ -150,11 +154,11 @@ export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
         <h2>거래 그래프</h2>
         {edges.length ? <TransactionGraph nodes={nodes} edges={edges} names={r.names} /> : <p>거래가 없는 전략입니다.</p>}
         {first.length > 0 && (
-          <div className={s.scroll}><table className={s.table}>
+          <Table scroll={s.scroll} table={s.table}>
             <thead><tr><th>거래</th><th>연도</th><th>시가</th><th>넘긴 채무</th><th>증여세</th><th>양도세</th><th>취득세</th>{dividend && <th>의제배당세</th>}<th>실행 확률</th></tr></thead>
             <tbody>{first.map((t, i) => (
               <tr key={i}><td>{i + 1}. {r.names[t.from ?? ''] ?? '외부'} → {r.names[t.to ?? ''] ?? '외부'} {t.asset && !['merge', 'capital_increase', 'capital_reduction', 'contribution'].includes(t.kind) ? r.names[t.asset] : ''} {KIND_LABEL[t.kind]}{dealNote(t) && <div className={s.note}>{dealNote(t)}</div>}</td>
-                <td>{t.year}</td><td>{eok(t.market_value ?? t.cash)}</td><td>{eok(t.kind === 'sell' || t.kind === 'borrow' ? 0 : t.debt ?? 0)}</td><td>{eok(t.gift_tax ?? 0, 2)}</td><td>{eok(t.cgt ?? 0, 2)}</td><td>{eok(t.acquisition_tax ?? 0, 2)}</td>{dividend && <td>{eok(t.income_tax ?? 0, 2)}</td>}<td>{pct(t.probability)}</td></tr>))}</tbody></table></div>)}
+                <td>{t.year}</td><td>{eok(t.market_value ?? t.cash)}</td><td>{eok(t.kind === 'sell' || t.kind === 'borrow' ? 0 : t.debt ?? 0)}</td><td>{eok(t.gift_tax ?? 0, 2)}</td><td>{eok(t.cgt ?? 0, 2)}</td><td>{eok(t.acquisition_tax ?? 0, 2)}</td>{dividend && <td>{eok(t.income_tax ?? 0, 2)}</td>}<td>{pct(t.probability)}</td></tr>))}</tbody></Table>)}
       </section>
       <section className={s.section}>
         <h2>소유구조 변화</h2>
@@ -163,12 +167,12 @@ export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
       <section className={s.section}>
         <h2>연결 재무상태표</h2>
         <p className={s.note}>가족끼리 빌려준 돈과 법인 지분은 합계에서 상계합니다.</p>
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>{corps.length ? '구성원·법인' : '구성원'}</th>{cols.map((k) => <th key={k}>{COL[k]}</th>)}</tr></thead>
           <tbody>
             {[...r.balance_sheet.members, ...r.balance_sheet.corporations].map((m) => <tr key={String(m.id)}><td>{String(m.name)}</td>{cols.map((k) => <td key={k}>{eok(Number(m[k] ?? 0))}</td>)}</tr>)}
             <tr><td><b>가족 합계</b></td>{cols.map((k) => <td key={k}><b>{k === 'corporate_equity' ? '상계' : eok(r.balance_sheet.consolidated[k])}</b></td>)}</tr>
-          </tbody></table></div>
+          </tbody></Table>
       </section>
     </>
   );
@@ -235,11 +239,11 @@ export function Timing({ r }: { r: Analysis }) {
           <div><dt>최적 정책</dt><dd>{eok(x.cost_optimal, 2)}</dd></div><div><dt>다른 방법(LSMC)으로 검산</dt><dd>{eok(x.lsmc_check, 2)}</dd></div>
         </dl>
         <h3 style={{ marginTop: 24 }}>해마다 적용할 규칙</h3>
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>연도</th><th style={{ textAlign: 'left' }}>아직 넘기지 않았다면</th><th>그해에 넘길 확률</th></tr></thead>
           <tbody>{x.rule.slice(0, 11).map((q) => (
             <tr key={q.t}><td style={{ minWidth: 60 }}>{q.year}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{q.never ? '기다린다' : q.always ? '가격과 관계없이 넘긴다'
-              : `가격이 지금의 ${pct(q.gift_if_ratio_from)}~${pct(q.gift_if_ratio_to)}이면 넘긴다`}</td><td>{pct(q.exercise_probability)}</td></tr>))}</tbody></table></div>
+              : `가격이 지금의 ${pct(q.gift_if_ratio_from)}~${pct(q.gift_if_ratio_to)}이면 넘긴다`}</td><td>{pct(q.exercise_probability)}</td></tr>))}</tbody></Table>
         <ul className={s.list}>{x.limits.map((l) => <li key={l}>{l}</li>)}</ul>
       </>)}
     </section>
@@ -277,11 +281,11 @@ export function Corporate() {
       {x && (<>
         <p className={s.answer}>{x.corporate_is_better ? `이 조건에서는 '${nm(x.best_corporate)}' 구조가 개인 투자보다 가족 순자산이 평균 ${eok(x.corporate_advantage)} 많습니다.`
           : `이 조건에서는 법인이 유리하지 않습니다. '${nm(x.best_personal)}'이 가장 좋은 법인 구조보다 평균 ${eok(-x.corporate_advantage)} 낫습니다.`}</p>
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>구조</th><th>가족 순자산</th><th>다음 세대 몫</th><th>총세금</th><th>IRR (5~95%)</th><th>ROE</th><th>최저 DSCR</th><th>상환 불능</th></tr></thead>
           <tbody>{[...x.structures].sort((a, b) => b.family_wealth_end - a.family_wealth_end).map((q) => (
             <tr key={q.id}><td>{q.name}</td><td>{eok(q.family_wealth_end)}</td><td>{eok(q.next_generation_end)}</td><td>{eok(q.tax_pv)}</td>
-              <td>{pct(q.irr_mean, 1)} ({pct(q.irr_p5)}~{pct(q.irr_p95)})</td><td>{pct(q.roe, 1)}</td><td>{q.dscr_min == null ? '-' : q.dscr_min.toFixed(2)}</td><td>{pct(q.p_insolvent)}</td></tr>))}</tbody></table></div>
+              <td>{pct(q.irr_mean, 1)} ({pct(q.irr_p5)}~{pct(q.irr_p95)})</td><td>{pct(q.roe, 1)}</td><td>{q.dscr_min == null ? '-' : q.dscr_min.toFixed(2)}</td><td>{pct(q.p_insolvent)}</td></tr>))}</tbody></Table>
         <p className={s.note} style={{ marginTop: 12 }}>{x.note}.{x.breakeven_growth != null && ` 가장 좋은 법인 구조가 요구수익률 8%를 맞추려면 가격이 해마다 ${pct(x.breakeven_growth, 1)} 이상 올라야 합니다.`}</p>
         <ul className={s.list}>{Array.from(new Set(x.structures.flatMap((q) => q.warnings))).map((w) => <li key={w}>{w}</li>)}</ul>
       </>)}
@@ -315,12 +319,12 @@ export function Evidence({ r }: { r: Analysis }) {
         <h2>적용한 세법</h2>
         <p className={s.note}>&lsquo;원문 대조&rsquo;는 법령 원문과 숫자를 맞춰 봤다는 뜻입니다. 세무사 검토를 마친 규칙은 아직 없습니다. 시행일이 다른 규칙은 거래 연도에 맞춰 적용합니다.</p>
         <LawApi />
-        <div className={s.scroll}><table className={s.table}>
+        <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>법령</th><th style={{ textAlign: 'left' }}>조문</th><th>시행일</th><th>검증 상태</th><th>출처</th></tr></thead>
           <tbody>{r.rules.map((x) => (
             <tr key={`${x.rule_id}${x.version}`}><td>{x.law}{x.note && <div className={s.note}>{x.note}</div>}</td><td style={{ textAlign: 'left', whiteSpace: 'normal', minWidth: 120 }}>{x.article}</td>
               <td>{x.effective_from}{x.effective_to && <><br />~ {x.effective_to}</>}</td><td className={x.status === 'pending_review' ? s.warn : ''}>{RULE_STATUS[x.status]}</td>
-              <td>{x.source_url ? <a href={x.source_url} target="_blank" rel="noreferrer noopener" style={{ textDecoration: 'underline' }}>보기</a> : '없음'}</td></tr>))}</tbody></table></div>
+              <td>{x.source_url ? <a href={x.source_url} target="_blank" rel="noreferrer noopener" style={{ textDecoration: 'underline' }}>보기</a> : '없음'}</td></tr>))}</tbody></Table>
       </section>
       <section className={s.section}>
         <h2>한계</h2>
