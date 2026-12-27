@@ -46,8 +46,8 @@ def market_view(fam: Family, mk, corr: np.ndarray) -> dict:
     return {
         "years": [a.base_year + t for t in range(a.horizon + 1)],
         "assets": [{"id": i, "name": n, "value": v, "params": p, "development": d, **_fan(mk.index[k])} for k, (i, n, v, p, d) in enumerate(models)],
-        "rate": {"kappa": a.rate_kappa, "sigma": a.rate_sigma, **_fan(mk.rate)},
-        "correlation": np.round(corr, 3).tolist(), "t_dof": a.t_dof,
+        "rate": {"kappa": a.rate_kappa, "sigma": a.rate_sigma, "kind": a.rate_model, "now": a.rate_now, "mean": a.rate_mean, **_fan(mk.rate)},
+        "correlation": np.round(corr, 3).tolist(), "t_dof": a.t_dof, "macro": a.macro.model_dump() if a.macro else None,
         "survival": [{"id": m.id, "name": m.name, "p": alive(i)} for i, m in enumerate(fam.members)],
         "mortality": a.mortality,
     }

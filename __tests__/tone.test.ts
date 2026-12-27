@@ -13,7 +13,7 @@ describe('화면 말투', () => {
     expect(soft('바꿀 말이 없는 이름')).toBe('바꿀 말이 없는 이름');
   });
   it('서버가 보내는 안내 문구에 문어체 어미가 남지 않는다', () => {
-    const src = ['substance', 'service', 'stopping'].map((f) => readFileSync(`backend/app/succession/${f}.py`, 'utf8').replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '')).join('\n');
+    const src = ['substance', 'service', 'stopping', 'multistop', 'calibrate'].map((f) => readFileSync(`backend/app/succession/${f}.py`, 'utf8').replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '')).join('\n');
     const lines = Array.from(src.matchAll(/"([^"\n]*[가-힣]다(?:\.[^"\n]*)?)"/g)).map((m) => m[1]);
     expect(lines.length).toBeGreaterThan(60);
     expect(lines.map(soft).filter((x) => /[가-힣]다(?=[.:]|$)/.test(x))).toEqual([]);

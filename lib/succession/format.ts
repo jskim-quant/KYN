@@ -1,7 +1,7 @@
 export const EOK = 1e8;
 export const eok = (v: number | null | undefined, digits = 1) =>
   v == null || !Number.isFinite(v) ? '-' : `${(v / EOK).toLocaleString('ko-KR', { minimumFractionDigits: digits, maximumFractionDigits: digits })}억`;
-export const signed = (v: number, digits = 1) => `${v > 0 ? '+' : ''}${eok(v, digits)}`;
+export const signed = (v: number, digits = 1) => { const z = Math.abs(v / EOK) < 0.5 * 10 ** -digits; return `${v > 0 && !z ? '+' : ''}${eok(z ? 0 : v, digits)}`; };
 export const pct = (v: number | null | undefined, digits = 0) => (v == null ? '-' : `${(v * 100).toFixed(digits)}%`);
 
 export const KIND_LABEL: Record<string, string> = {

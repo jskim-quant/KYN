@@ -1,10 +1,13 @@
 'use client';
-import { useState } from 'react';
-import type { Analysis, ModelView, PlanRow } from '@/lib/succession/types';
+import { useEffect, useState } from 'react';
+import type { Analysis, MarketData, MethodRow, ModelView, PlanRow } from '@/lib/succession/types';
 import { EOK, eok, pct, signed } from '@/lib/succession/format';
 import { planName, won } from '@/lib/succession/tone';
 import { TradeOff, ticks, useWidth } from './charts';
+import Backtest from './Backtest';
+import Precision from './Precision';
 import Table from './Table';
+import { getMarketData } from '@/lib/succession/api';
 import s from './succession.module.css';
 
 const HOLD = '#2F5C9E', PICK = '#A97C1E', GRID = 'rgba(20,21,24,.1)';
@@ -13,7 +16,8 @@ const RULE: Record<string, string> = {
   RECIPIENT: '받을 사람으로 정하지 않은 상대', PROTECTED_SALE: '팔지 않기로 한 자산', PROTECTED_TRANSFER: '옮기지 않기로 한 자산', HOME: '살고 있는 집', CIRCULAR: '되돌아오는 거래', UNSUPPORTED_TAX: '세금을 계산할 수 없는 거래',
 };
 
-function Lines({ years, sets, fmt, label, band }: {
+export function Lines({ years, sets, fmt, label, band, main: word = '중앙값', at: mark = String }: {
+  main?: string; at?: (v: number) => string;
   years: number[]; sets: { v: number[]; color: string; width?: number; opacity?: number }[]; fmt: (v: number) => string; label: string; band?: { lo: number[]; hi: number[]; color: string };
 }) {
   const [at, setAt] = useState<number | null>(null);
@@ -32,12 +36,12 @@ function Lines({ years, sets, fmt, label, band }: {
         setAt(Math.max(0, Math.min(years.length - 1, Math.round((((e.clientX - r.left) / r.width) * W - L) / ((W - L - R) / Math.max(1, years.length - 1))))));
       }}>
         {ticks(lo, hi).map((v) => <g key={v}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke={GRID} /><text x={L - 8} y={Y(v) + 4} textAnchor="end">{fmt(v)}</text></g>)}
-        {years.map((y, i) => (i % every === 0 ? <text key={y} x={X(i)} y={H - 8} textAnchor="middle">{y}</text> : null))}
+        {years.map((y, i) => (i % every === 0 ? <text key={y} x={X(i)} y={H - 8} textAnchor={X(i) > W - 40 ? 'end' : 'middle'}>{mark(y)}</text> : null))}
         {band && <path d={`${path(band.hi)}L${band.lo.map((y, i) => `${X(i)},${Y(y)}`).reverse().join('L')}Z`} fill={band.color} opacity={0.12} />}
         {sets.map((x, i) => <path key={i} d={path(x.v)} fill="none" stroke={x.color} strokeWidth={x.width ?? 2} opacity={x.opacity ?? 1} />)}
         {at !== null && <line x1={X(at)} x2={X(at)} y1={T} y2={H - B} stroke="rgba(20,21,24,.4)" />}
       </svg>
-      {at !== null && <div className={s.tip} style={at > years.length / 2 ? { left: 64 } : { right: 12 }}><b>{years[at]}</b><br />{band ? <>중앙값 {fmt(last.v[at])}<br />{fmt(band.lo[at])} ~ {fmt(band.hi[at])}</> : fmt(last.v[at])}</div>}
+      {at !== null && <div className={s.tip} style={at > years.length / 2 ? { left: 64 } : { right: 12 }}><b>{mark(years[at])}</b><br />{band ? <>{word} {fmt(last.v[at])}<br />{fmt(band.lo[at])} ~ {fmt(band.hi[at])}</> : fmt(last.v[at])}</div>}
     </div>);
 }
 
@@ -73,6 +77,8 @@ const SDE: Record<string, [string, string]> = {
 export function Future({ r, plan }: { r: Analysis; plan: PlanRow }) {
   const m = r.model;
   const [k, setK] = useState(0);
+  const [data, setData] = useState<MarketData | null>(null);
+  useEffect(() => { let on = true; getMarketData().then((x) => on && setData(x)).catch(() => undefined); return () => { on = false; }; }, []);
   if (!m) return <section className={s.section}><p>다시 계산하면 확률 모델을 볼 수 있어요.</p></section>;
   const hold = r.plans.find((p) => p.id === r.benchmark_id)!;
   const same = plan.id === hold.id;
@@ -94,26 +100,32 @@ export function Future({ r, plan }: { r: Analysis; plan: PlanRow }) {
           </tbody></Table>
         <p className={s.note}>손실은 지금 순자산과 비교한 값이에요.</p>
       </section>
+      <Precision r={r} plan={plan} />
       <section className={s.section}>
         <h2>자산 가격은 이렇게 움직인다고 봤어요</h2>
         <div className={s.bar}><label className={s.field}>자산<select value={k} onChange={(e) => setK(Number(e.target.value))}>{m.assets.map((x, i) => <option key={x.id} value={i}>{x.name}</option>)}</select></label></div>
         <p style={{ marginTop: 12 }}><b>{SDE[q.kind]?.[0]}</b> <code>{SDE[q.kind]?.[1]}</code></p>
-        <p className={s.note}>μ {(q.mu * 100).toFixed(1)}%, σ {(q.sigma * 100).toFixed(1)}%{q.mu_se ? `, μ의 추정 오차 ${(q.mu_se * 100).toFixed(1)}%p` : ''}{q.kind === 'jump' ? `, 급변 연 ${(q.jump_intensity ?? 0).toFixed(2)}번, 한 번에 평균 ${((Math.exp((q.jump_mean ?? 0) + (q.jump_sd ?? 0) ** 2 / 2) - 1) * 100).toFixed(0)}%` : ''}{q.kind === 'mean_reverting' ? `, κ ${q.kappa}` : ''}{a.development ? `. ${a.development.year}년 개발 완료 확률 ${pct(a.development.probability)}, 완료되면 ${(a.development.uplift * 100).toFixed(0)}% 변화` : ''}</p>
+        <p className={s.note}>μ {(q.mu * 100).toFixed(1)}%, σ {(q.sigma * 100).toFixed(1)}%{q.mu_se ? `, μ의 추정 오차 ${(q.mu_se * 100).toFixed(1)}%p` : ''}{q.kind === 'jump' ? `, 급변 연 ${(q.jump_intensity ?? 0).toFixed(2)}번, 한 번에 평균 ${((Math.exp((q.jump_mean ?? 0) + (q.jump_sd ?? 0) ** 2 / 2) - 1) * 100).toFixed(0)}%` : ''}{q.kind === 'mean_reverting' ? `, κ ${(q.kappa ?? 0).toFixed(2)}` : ''}{q.value_se ? `, 지금 가격의 평가 오차 ${(q.value_se * 100).toFixed(0)}%` : ''}{a.development ? `. ${a.development.year}년 개발 완료 확률 ${pct(a.development.probability)}, 완료되면 ${(a.development.uplift * 100).toFixed(0)}% 변화` : ''}</p>
         <Lines years={m.years} fmt={price} label={`${a.name} 가격 전망`} band={{ lo: a.p5, hi: a.p95, color: PICK }}
           sets={[...a.samples.map((v) => ({ v, color: '#8A8D94', width: 1, opacity: 0.35 })), { v: a.p50, color: PICK }]} />
-        <p className={s.note}>회색 선은 실제 계산에 쓴 미래 {a.samples.length}개, 굵은 선은 중앙값, 띠는 5~95% 범위예요. 상승률과 변동성은 입력한 가정이고 실거래 자료로 추정한 값이 아니에요.</p>
+        <p className={s.note}>회색 선은 실제 계산에 쓴 미래 {a.samples.length}개, 굵은 선은 중앙값, 띠는 5~95% 범위예요. {q.source ? `상승률은 ${q.source} 자료로 추정했어요. 과거 평균이지 전망은 아니에요.` : '상승률과 변동성은 입력한 가정이에요. 가족·자산에서 실제 자료로 추정해 바꿀 수 있어요.'}</p>
       </section>
+      {data && <section className={s.section}>
+        <h2>과거에 썼다면 맞았을까요?</h2>
+        <p className={s.note}>해마다 그때까지의 전국 땅값 자료만 보고 다음 해를 예측한 뒤 실제와 비교했어요(walk-forward).</p>
+        <Backtest c={data.series.land} note={s.note} />
+      </section>}
       <section className={s.section}>
         <h2>자산은 함께 움직여요</h2>
-        <p className={s.note}>1에 가까우면 같이 오르내리고, 음수면 반대로 움직여요. {m.t_dof ? `급락 때 함께 떨어지는 정도는 자유도 ${m.t_dof}의 t-코퓰러로 봤어요.` : '의존구조는 가우시안 코퓰러예요.'}</p>
+        <p className={s.note}>1에 가까우면 같이 오르내리고, 음수면 반대로 움직여요. {m.t_dof ? `급락 때 함께 떨어지는 정도는 자유도 ${m.t_dof}의 t-코퓰러로 봤어요.` : '의존구조는 가우시안 코퓰러예요.'} {m.macro ? '땅값, 주가, 금리의 실제 상관에서 자산끼리의 상관을 구했어요(거시 요인 모형).' : '상관은 기본 가정이에요. 조건 바꾸기에서 실제 자료로 바꿀 수 있어요.'}</p>
         <Table scroll={s.scroll} table={`${s.table} ${s.tight}`} stack={false}>
           <thead><tr><th>상관계수</th>{names.map((n) => <th key={n}>{n}</th>)}</tr></thead>
           <tbody>{m.correlation.map((row, i) => <tr key={i}><td>{names[i]}</td>{row.map((v, j) => <td key={j}>{i === j ? '1' : v.toFixed(2)}</td>)}</tr>)}</tbody></Table>
       </section>
       <section className={s.section}>
         <h2>금리와 상속 시점도 확률로 봤어요</h2>
-        <p style={{ marginTop: 12 }}><b>금리 변화</b> <code>dr = −κr dt + σ dW</code></p>
-        <p className={s.note}>κ {m.rate.kappa}, σ {(m.rate.sigma * 100).toFixed(1)}%p. 지금 금리에서 얼마나 달라지는지예요.</p>
+        <p style={{ marginTop: 12 }}><b>{m.rate.kind === 'cir' ? 'CIR 금리' : '금리 변화'}</b> <code>{m.rate.kind === 'cir' ? 'dr = κ(θ − r) dt + σ√r dW' : 'dr = −κr dt + σ dW'}</code></p>
+        <p className={s.note}>{m.rate.kind === 'cir' ? `κ ${m.rate.kappa.toFixed(2)}, θ ${((m.rate.mean ?? 0) * 100).toFixed(1)}%, σ ${m.rate.sigma.toFixed(3)}. 금리가 0% 아래로 내려가지 않아요.` : `κ ${m.rate.kappa}, σ ${(m.rate.sigma * 100).toFixed(1)}%p.`} 지금 금리에서 얼마나 달라지는지예요.</p>
         <Lines years={m.years} fmt={(v) => `${(v * 100).toFixed(1)}%p`} label="금리 변화 전망" band={{ lo: m.rate.p5, hi: m.rate.p95, color: HOLD }} sets={[{ v: m.rate.p50, color: HOLD }]} />
         <Table scroll={s.scroll} table={`${s.table} ${s.tight}`} stack={false}>
           <thead><tr><th>생존 확률</th>{marks(m).map((t) => <th key={t}>{t}년 뒤</th>)}</tr></thead>
@@ -123,10 +135,14 @@ export function Future({ r, plan }: { r: Analysis; plan: PlanRow }) {
       {conv.length > 2 && <section className={s.section}>
         <h2>계산을 늘려도 결론이 같은지 확인했어요</h2>
         <p className={s.note}>그대로 둘 때와의 순자산 차이예요. 미래 수를 늘릴수록 띠(95% 신뢰구간)가 좁아져요. 마지막 값은 {signed(conv[conv.length - 1].mean)}, 구간은 {signed(conv[conv.length - 1].lo)}에서 {signed(conv[conv.length - 1].hi)}예요. 가정이 틀릴 가능성은 들어 있지 않아요.</p>
-        <Lines years={conv.map((x) => x.paths)} fmt={(v) => eok(v)} label="Monte Carlo 수렴" band={{ lo: conv.map((x) => x.lo), hi: conv.map((x) => x.hi), color: PICK }} sets={[{ v: conv.map((x) => x.mean), color: PICK }]} />
+        <Lines years={conv.map((x) => x.paths)} at={(v) => v.toLocaleString()} fmt={(v) => eok(v)} label="Monte Carlo 수렴" band={{ lo: conv.map((x) => x.lo), hi: conv.map((x) => x.hi), color: PICK }} sets={[{ v: conv.map((x) => x.mean), color: PICK }]} />
       </section>}
     </>);
 }
+const METHOD: Record<MethodRow['method'], [string, string]> = {
+  BEAM: ['조합 탐색 + 미세 조정', '거래를 하나씩 쌓아 가며 좋은 조합만 남겨요'], LP: ['확률 선형계획 (LP)', '증여 금액과 시점을 한꺼번에 풀어요'],
+  MIP: ['혼합정수계획 (MIP)', '거래 4건 이하, 한 건 1억원 이상만 허용해요'], ROBUST: ['강건 최적화', '상승률과 상속 시점이 달라도 후회가 가장 작은 답이에요'], BAYES: ['베이지안 최적화', '가장 나은 조합의 금액과 시점을 다시 찾아요'],
+};
 const lossText = (v: number) => (v <= 0 ? '손실 없음' : won(v));
 const marks = (m: ModelView) => [5, 10, 15, 20, 30].filter((t) => t < m.years.length);
 
@@ -162,6 +178,16 @@ export function Optimal({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
           <Table scroll={s.scroll} table={`${s.table} ${s.tight}`} stack={false}><thead><tr><th>이유</th><th>횟수</th></tr></thead><tbody>{drop.map(([c, n]) => <tr key={c}><td>{RULE[c] ?? '거래 규칙에 맞지 않음'}</td><td>{n}</td></tr>)}</tbody></Table></>}
         <p className={s.note}>모든 경우를 다 본 것은 아니라서 수학적으로 가장 좋은 답이라고 증명된 것은 아니에요.</p>
       </section>
+      {m.methods && <section className={s.section}>
+        <h2>{m.methods.length}가지 최적화 기법으로 따로 풀어 비교했어요</h2>
+        <p className={s.note}>어떤 기법이 낸 답이든 똑같은 미래 {r.meta.paths.toLocaleString()}가지로 채점했어요. 점수가 높아도 세금이 위의 1단계 기준보다 많으면 추천에서는 빠져요.</p>
+        <Table scroll={s.scroll} table={s.table}>
+          <thead><tr><th>기법</th><th style={{ textAlign: 'left' }}>찾은 방법</th><th>점수</th><th>세금 변화</th><th>계산</th></tr></thead>
+          <tbody>{m.methods.map((x) => { const p = r.plans.find((q) => q.id === x.plan_id && q.status !== 'rejected'); return (
+            <tr key={x.method} data-on={x.plan_id === plan.id}><td><b>{METHOD[x.method][0]}</b><div className={s.note}>{METHOD[x.method][1]}</div></td>
+              <td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{p ? <button type="button" onClick={() => onPick(p.id)}>{name(p)}</button> : '실제로 실행할 수 있는 답이 없었어요'}</td><td><b>{p ? eok(score(p)) : '없음'}</b></td><td>{p ? signed(p.metrics.tax_vs_hold) : '없음'}</td><td>{x.evaluations}번, {x.seconds}초</td></tr>); })}</tbody></Table>
+        {m.methods.some((x) => x.gap != null) && <p className={s.note}>LP와 MIP는 증여를 누구에게, 언제, 얼마나 할지만 남긴 단순한 문제에서는 가장 좋은 답임이 증명됐어요(남은 차이 {(Math.max(...m.methods.map((x) => x.gap ?? 0)) * 100).toFixed(2)}%). 그 답을 전체 세금과 현금흐름에 맞게 줄이고 다듬었기 때문에 전체 문제에서도 최고라는 뜻은 아니에요.</p>}
+      </section>}
       <section className={s.section}>
         <h2>점수는 이렇게 나왔어요</h2>
         <Table scroll={s.scroll} table={s.table}>

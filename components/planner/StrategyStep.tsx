@@ -2,11 +2,11 @@
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import type { Asset, PlanRow } from '@/lib/succession/types';
+import type { Asset, MarketData, PlanRow } from '@/lib/succession/types';
 import { eok, pct, signed } from '@/lib/succession/format';
 import { netWorth, ruleText } from '@/lib/planner/family';
 import { GOAL, planName, won } from '@/lib/succession/tone';
-import { reportUrl } from '@/lib/succession/api';
+import { getMarketData, reportUrl } from '@/lib/succession/api';
 import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/components/succession/Results';
 import { Future, Optimal } from '@/components/succession/Model';
 import r from '@/components/succession/succession.module.css';
@@ -145,6 +145,17 @@ function Rules() {
   const f = p.family!;
   const set = (id: string, x: Partial<Asset>) => p.edit({ ...f, assets: f.assets.map((a) => (a.id === id ? { ...a, ...x } : a)) });
   const ass = (x: Record<string, unknown>) => p.edit({ ...f, assumptions: { ...f.assumptions, ...x } });
+  const [said, setSaid] = useState('');
+  const load = async (fn: (d: MarketData) => void) => { try { fn(await getMarketData()); } catch { setSaid('자료를 불러오지 못했어요. 잠시 후 다시 골라 주세요.'); } };
+  const rates = (v: string) => (v === 'ou' ? Promise.resolve(ass({ rate_model: 'ou', rate_kappa: 0.3, rate_sigma: 0.008 })) : load(({ rate }) => {
+    ass({ rate_model: 'cir', rate_now: rate.now, rate_mean: +rate.cir.theta.toFixed(5), rate_kappa: +rate.cir.kappa.toFixed(4), rate_sigma: +rate.cir.sigma.toFixed(5) });
+    setSaid(`${rate.last_year}년 말 기준금리 ${(rate.now * 100).toFixed(2)}%에서 장기 평균 ${(rate.cir.theta * 100).toFixed(1)}%로 돌아간다고 봐요.`);
+  }));
+  const linked = (v: string) => (v === 'base' ? Promise.resolve(ass({ macro: null })) : load(({ macro }) => {
+    const r3 = (x: number) => +x.toFixed(3);
+    ass({ macro: { land_stock: r3(macro.corr.land_stock), land_rate: r3(macro.corr.land_rate), stock_rate: r3(macro.corr.stock_rate) } });
+    setSaid(`${macro.years[0]}~${macro.years[1]}년 땅값과 주가의 상관은 ${macro.corr.land_stock.toFixed(2)}예요. 자료가 ${macro.n}년뿐이라 실제로는 ${macro.lo.land_stock.toFixed(2)}~${macro.hi.land_stock.toFixed(2)}일 수 있어요.`);
+  }));
   const people = f.members.map((m) => m.id);
   const mine = f.assets.filter((a) => a.kind !== 'business' && a.holdings.some((h) => people.includes(h.owner_id)));
   return (
@@ -158,8 +169,7 @@ function Rules() {
       })}
       <p className={s.note} style={{ borderTop: '1px solid var(--line)', paddingTop: 12, marginTop: 0 }}>색이 있는 사람만 생전에 받을 수 있어요. 상속 때 나누는 비율에는 적용되지 않아요.</p>
       <div className={s.bar}>
-        <label className={s.field}>몇 년 뒤까지 볼까요
-          <select value={f.assumptions.horizon} onChange={(e) => ass({ horizon: Number(e.target.value) })}>{[5, 10, 20, 30].map((y) => <option key={y} value={y}>{y}년</option>)}</select></label>
+        <Num label="몇 년 뒤까지 볼까요 (1~40)" value={f.assumptions.horizon} onChange={(v) => ass({ horizon: Math.min(40, Math.max(1, Math.round(v || 20))) })} />
         <label className={s.field}>앞으로의 세법
           <select value={p.opt.law_mode} onChange={(e) => p.setOpt({ ...p.opt, law_mode: e.target.value as 'current' | 'promulgated' })}><option value="promulgated">공포된 개정 반영</option><option value="current">지금 세법 유지</option></select></label>
         <label className={s.field}>계산 정밀도
@@ -167,7 +177,10 @@ function Rules() {
         <details className={s.more}><summary>다른 가정</summary><div className={s.grid}>
           <Num label="할인율 (%)" value={f.assumptions.discount_rate} scale={0.01} step={0.5} onChange={(v) => ass({ discount_rate: v ?? 0 })} />
           <label className={s.field}>사망 시점<select value={String(f.assumptions.mortality ?? 'life_table')} onChange={(e) => ass({ mortality: e.target.value })}><option value="life_table">생명표대로</option><option value="stress">평균보다 이르게</option></select></label>
-        </div></details>
+          <label className={s.field}>금리<select value={String(f.assumptions.rate_model ?? 'ou')} onChange={(e) => void rates(e.target.value)}><option value="ou">기본 가정</option><option value="cir">실제 자료 (CIR)</option></select></label>
+          <label className={s.field}>자산끼리 함께 움직이는 정도<select value={f.assumptions.macro ? 'data' : 'base'} onChange={(e) => void linked(e.target.value)}><option value="base">기본 가정</option><option value="data">실제 자료</option></select></label>
+          <label className={s.field}>한꺼번에 급락할 가능성<select value={f.assumptions.t_dof ? '4' : ''} onChange={(e) => ass({ t_dof: e.target.value ? 4 : null })}><option value="">보통</option><option value="4">크게 (t-코퓰러)</option></select></label>
+        </div>{said && <p className={s.note} role="status">{said}</p>}</details>
       </div>
     </section>);
 }

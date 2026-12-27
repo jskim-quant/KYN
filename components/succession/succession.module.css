@@ -63,6 +63,11 @@
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
 .more { border-top: 1px solid var(--line); }
 .more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; font-size: 15px; }
+.shares { margin-top: 12px; max-width: 640px; }
+.shares > div { display: grid; grid-template-columns: 130px 1fr 72px; gap: 12px; align-items: center; min-height: 32px; font-size: 14px; }
+.shares i { display: block; height: 10px; background: var(--paper-sink); }
+.shares b { display: block; height: 100%; }
+.shares em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
 .tip { position: absolute; top: 4px; pointer-events: none; background: var(--bg); border: 1px solid var(--line-strong); padding: 8px 10px; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 .two > * { min-width: 0; }

@@ -6,12 +6,12 @@ export const dynamic = 'force-dynamic';
 
 const BACKEND = process.env.KYN_BACKEND_URL ?? 'http://localhost:8000';
 const ALLOWED = [
-  /^GET (info|rules|demo|law-status)$/,
-  /^POST (analyze|snapshot|stopping|corporate|balance-sheet)$/,
+  /^GET (info|rules|demo|law-status|market-data)$/,
+  /^POST (analyze|precision|calibrate|snapshot|stopping|corporate|balance-sheet)$/,
   /^(GET|DELETE) jobs\/[\w-]{20,64}$/,
   /^GET jobs\/[\w-]{20,64}\/report\.pdf$/,
 ];
-const MAX_BODY = 200_000;
+const MAX_BODY = 200_000, MAX_DATA = 2_000_000;
 
 /** 로그인한 사용자 id. 개발 환경이나 공개 데모에서는 'demo'. */
 async function whoAmI(): Promise<string | null> {
@@ -36,8 +36,8 @@ async function forward(req: NextRequest, { params }: { params: { path: string[] 
   if (!user) return NextResponse.json({ detail: '로그인이 필요해요' }, { status: 401 });
 
   const body = req.method === 'POST' ? await req.text() : undefined;
-  if (body && body.length > MAX_BODY) return NextResponse.json({ detail: '입력이 너무 커요' }, { status: 413 });
-  if (user === 'demo' && (path === 'analyze' || path === 'snapshot')) {
+  if (body && body.length > (path === 'calibrate' ? MAX_DATA : MAX_BODY)) return NextResponse.json({ detail: '입력이 너무 커요' }, { status: 413 });
+  if (user === 'demo' && ['analyze', 'precision', 'snapshot'].includes(path)) {
     const parsed = safeParse(body);
     if ((path === 'snapshot' ? parsed : parsed?.family)?.synthetic !== true) {
       return NextResponse.json({ detail: '로그인하지 않으면 합성 데이터만 분석할 수 있어요' }, { status: 401 });

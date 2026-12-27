@@ -37,6 +37,8 @@ class PriceModel(Strict):
     jump_mean: float = Field(0.0, ge=-2, le=2)
     jump_sd: float = Field(0.0, ge=0, le=2)
     kappa: float = Field(0.2, ge=0, le=5)
+    value_se: float = Field(0.0, ge=0, le=0.5, description="지금 가격을 얼마나 잘못 알고 있을 수 있는지(평가 오차, 로그 표준편차)")
+    source: str = Field("", max_length=100, description="상승률과 변동성을 추정한 자료")
 
 
 class AssetKind(str, Enum):
@@ -174,6 +176,22 @@ class FamilyLoan(Strict):
     principal: int = Field(gt=0)
 
 
+class MacroFactors(Strict):
+    """자산이 땅값·주가·금리 요인을 거쳐 함께 움직인다고 보는 모형. 요인끼리의 상관은 자료에서, 몫은 가정에서 온다."""
+    land_stock: float = Field(ge=-1, le=1)
+    land_rate: float = Field(ge=-1, le=1)
+    stock_rate: float = Field(ge=-1, le=1)
+    land_share: float = Field(.6, ge=0, le=1, description="부동산 변동 중 땅값 요인이 설명하는 비율")
+    stock_share: float = Field(.7, ge=0, le=1, description="금융자산·사업 변동 중 주가 요인이 설명하는 비율")
+
+    @model_validator(mode="after")
+    def _psd(self):
+        a, b, c = self.land_stock, self.land_rate, self.stock_rate
+        if 1 + 2 * a * b * c - a * a - b * b - c * c < -1e-9:
+            raise ValueError("요인 상관이 서로 모순된다(양의 준정부호가 아니다)")
+        return self
+
+
 class Assumptions(Strict):
     base_year: int = 2027
     horizon: int = Field(20, ge=1, le=40)
@@ -182,6 +200,10 @@ class Assumptions(Strict):
     inflation: float = Field(0.02, ge=0, le=0.2)
     rate_kappa: float = Field(0.3, ge=0, le=5)
     rate_sigma: float = Field(0.008, ge=0, le=0.1)
+    rate_model: Literal["ou", "cir"] = Field("ou", description="ou는 금리 변화, cir은 0 아래로 내려가지 않는 금리 수준을 모형화한다. cir의 rate_sigma는 dr = k(θ-r)dt + σ√r dW의 σ")
+    rate_now: float = Field(0.03, ge=0, le=0.3, description="cir의 지금 금리")
+    rate_mean: float = Field(0.03, gt=0, le=0.3, description="cir의 장기 평균 금리")
+    macro: Optional[MacroFactors] = None
     correlation: Optional[list[list[float]]] = None
     t_dof: Optional[float] = Field(None, gt=2, description="Student-t copula 자유도")
     mortality: Literal["life_table", "fixed", "stress"] = "life_table"

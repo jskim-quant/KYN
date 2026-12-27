@@ -49,28 +49,46 @@ def default_correlation(kinds: list[AssetKind]) -> np.ndarray:
     return c
 
 
-def build_market(fam: Family, n: int, seed: int) -> Market:
+def correlation(fam: Family) -> np.ndarray:
+    """실제로 쓰는 상관행렬: 직접 입력 > 거시 요인 모형 > 기본값."""
+    a = fam.assumptions
+    kinds = [x.kind for x in fam.assets] + [AssetKind.FINANCIAL]
+    if a.correlation:
+        return np.array(a.correlation)
+    if a.macro:
+        return stochastic.factor_correlation(["re" if k in REAL_ESTATE else "fin" for k in kinds], a.macro)
+    return default_correlation(kinds)
+
+
+def build_market(fam: Family, n: int, seed: int, sobol: bool = False) -> Market:
     a = fam.assumptions
     rng = np.random.default_rng(seed)
     kinds = [x.kind for x in fam.assets] + [AssetKind.FINANCIAL]
     models = [x.price for x in fam.assets]
     models.append(PriceModel(mu=a.portfolio_mu - a.portfolio_yield, sigma=a.portfolio_sigma))
-    corr = np.array(a.correlation) if a.correlation else default_correlation(kinds)
+    corr = correlation(fam)
     if corr.shape[0] != len(kinds) + 1:
         raise ValueError(f"상관행렬 크기는 자산 수+2({len(kinds) + 1})여야 한다: 자산, 투자포트폴리오, 금리")
-    z = stochastic.correlated_normals(rng, a.horizon, corr, n, a.t_dof)
+    base, uni = stochastic.sobol_normals(a.horizon, len(corr), len(fam.members), n, seed) if sobol else (None, None)
+    z = stochastic.correlated_normals(rng, a.horizon, corr, n, a.t_dof, base)
     index = stochastic.price_paths(models, z[:, :-1], rng)
     extra = np.random.default_rng([seed, 1])  # 개발계획이 없는 가족의 난수는 그대로 둔다
     for k, x in enumerate(fam.assets):
         t0 = x.development.year - a.base_year if x.development else 0
         if 0 < t0 <= a.horizon:
             index[k, t0:] *= 1 + x.development.uplift * (extra.random(n) < x.development.probability)
-    rate = stochastic.ou_paths(0.0, 0.0, a.rate_kappa, a.rate_sigma, z[:, -1])
+        if x.price.value_se:
+            e = extra.standard_normal((n + 1) // 2)
+            index[k] *= np.exp(x.price.value_se * np.concatenate([e, -e])[:n] - x.price.value_se ** 2 / 2)
+    if a.rate_model == "cir":
+        rate = stochastic.cir_paths(a.rate_now, a.rate_mean, a.rate_kappa, a.rate_sigma, z[:, -1]) - a.rate_now
+    else:
+        rate = stochastic.ou_paths(0.0, 0.0, a.rate_kappa, a.rate_sigma, z[:, -1])
     death = np.full((len(fam.members), n), 10_000)
     half = (n + 1) // 2
     for i, m in enumerate(fam.members):
         u = rng.random(half)
-        u = np.concatenate([u, 1 - u])[:n]
+        u = uni[i] if sobol else np.concatenate([u, 1 - u])[:n]
         if a.mortality == "fixed":
             if m.id in a.fixed_death_year:
                 death[i] = max(1, a.fixed_death_year[m.id])
@@ -1084,7 +1102,7 @@ class Simulator(CapitalMixin):
                     self.cash[e] += draw
             for a in estate:
                 hit = self._cover(a, e)
-                self.forced |= hit
+                self.forced |= hit & (need0 > 1e6)  # 모자람을 세는 기준(100만원)과 맞춘다
 
     def _cover(self, a: int, e: int) -> np.ndarray:
         need = np.maximum(-self.cash[e], 0)

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import type { Analysis, CorpResult, PlanRow, StoppingResult, Transaction } from '@/lib/succession/types';
+import type { Analysis, CorpResult, PlanRow, SplitResult, StoppingResult, Transaction } from '@/lib/succession/types';
 import { getLawStatus, runCorporate, runStopping, type LawStatus } from '@/lib/succession/api';
 import { EOK, eok, KIND_LABEL, pct, RULE_STATUS, signed, TAX_LABEL } from '@/lib/succession/format';
 import { atDeath, plainCase, planName, soft, won } from '@/lib/succession/tone';
@@ -210,6 +210,27 @@ const Field = ({ label, value, set, step = 1 }: { label: string; value: number; 
   <label className={s.field}>{label}<input type="number" step={step} value={value} onChange={(e) => set(Number(e.target.value))} /></label>
 );
 
+const POLICY: [keyof SplitResult['policies'], string][] = [['split', '나눠서 가장 좋은 때에'], ['once', '한꺼번에 가장 좋은 때에'], ['now', '지금 모두'], ['decade', '지금 절반, 10년 뒤 절반'], ['never', '상속까지 보유']];
+
+/** 여러 번에 나눠 넘기는 시점 문제의 답 */
+function SplitPlan({ x }: { x: SplitResult }) {
+  const p = x.policies, gain = p.once.cost - p.split.cost, real = gain > 3 * Math.hypot(p.once.se, p.split.se) && gain > 1e6;
+  const rows = x.plan.filter((q) => q.share > 0 || q.mean_share > 0.03);
+  return (
+    <>
+      <h3 style={{ marginTop: 28 }}>나눠서 넘기면 더 나을까요?</h3>
+      <p className={s.answer}>{real ? `네, 나눠 넘기면 한꺼번에 넘길 때보다 평균 ${eok(gain, 2)} 더 줄어요.` : '아니요, 나눠도 세금이 더 줄지 않아요.'}</p>
+      <Table scroll={s.scroll} table={`${s.table} ${s.tight}`} stack={false}><thead><tr><th>넘기는 방법</th><th>평균 세금 (현재가치)</th></tr></thead>
+        <tbody>{POLICY.map(([k, t]) => <tr key={k}><td>{t}</td><td>{eok(p[k].cost, 2)}</td></tr>)}</tbody></Table>
+      {rows.length > 0 && <Table scroll={s.scroll} table={s.table}>
+        <thead><tr><th>연도</th><th>넘길 몫</th><th style={{ textAlign: 'left' }}>가격이 다르면</th></tr></thead>
+        <tbody>{rows.map((q) => { const other = q.if_price.filter((o) => o.share !== q.share); return (
+          <tr key={q.year}><td style={{ minWidth: 60 }}>{q.year}</td><td>{q.share ? pct(q.share) : `상황에 따라 (평균 ${pct(q.mean_share)})`}</td>
+            <td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{other.length ? other.map((o) => `예상 가격의 ${pct(o.ratio)}면 ${o.share ? `${pct(o.share)} 넘기기` : '기다리기'}`).join(', ') : '가격이 30% 달라도 같아요'}</td></tr>); })}</tbody></Table>}
+      <p className={s.note}>자산을 {x.tranches}조각으로 나누고 최근 10년 증여 합산과 상속 시점까지 따진 상태 {x.states.toLocaleString()}개를 거꾸로 풀었어요(multiple stopping).</p>
+    </>);
+}
+
 export function Timing({ r }: { r: Analysis }) {
   const fam = r.family;
   const pairs = fam.assets.filter((a) => a.kind !== 'home').flatMap((a) => a.holdings.filter((h) => fam.members.some((m) => m.parent_ids.includes(h.owner_id))).map((h) => ({ a, h })));
@@ -267,12 +288,13 @@ export function Timing({ r }: { r: Analysis }) {
           <div><dt>최적 정책</dt><dd>{eok(x.cost_optimal, 2)}</dd></div><div><dt>다른 방법(LSMC)으로 검산</dt><dd>{eok(x.lsmc_check, 2)}</dd></div>
         </dl>
         <h3 style={{ marginTop: 24 }}>해마다 적용할 규칙</h3>
-        <Table scroll={s.scroll} table={s.table}>
+        {x.rule.slice(0, 11).every((q) => q.always) ? <p className={s.note}>어느 해든, 가격이 얼마든 기다리지 않고 바로 넘기는 편이 세금이 적어요.</p> : <Table scroll={s.scroll} table={s.table}>
           <thead><tr><th>연도</th><th style={{ textAlign: 'left' }}>아직 넘기지 않았다면</th><th>그해에 넘길 확률</th></tr></thead>
           <tbody>{x.rule.slice(0, 11).map((q) => (
             <tr key={q.t}><td style={{ minWidth: 60 }}>{q.year}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{q.never ? '기다려요' : q.always ? '가격과 관계없이 넘겨요'
-              : `가격이 지금의 ${pct(q.gift_if_ratio_from)}~${pct(q.gift_if_ratio_to)}이면 넘겨요`}</td><td>{pct(q.exercise_probability)}</td></tr>))}</tbody></Table>
-        <ul className={s.list}>{x.limits.map((l) => <li key={l}>{soft(l)}</li>)}</ul>
+              : `가격이 지금의 ${pct(q.gift_if_ratio_from)}~${pct(q.gift_if_ratio_to)}이면 넘겨요`}</td><td>{pct(q.exercise_probability)}</td></tr>))}</tbody></Table>}
+        {x.split && <SplitPlan x={x.split} />}
+        <ul className={s.list}>{[...x.limits.filter((l) => !(x.split && l.startsWith('한 자산을 한 번에'))), ...(x.split?.limits ?? [])].map((l) => <li key={l}>{soft(l)}</li>)}</ul>
       </>)}
     </section>
   );

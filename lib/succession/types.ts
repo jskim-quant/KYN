@@ -7,7 +7,7 @@ export interface Holding {
   owner_id: string; share: number; acquisition_cost: number; acquisition_year: number; loan: number; deposit: number;
 }
 export type AssetKind = 'land' | 'commercial' | 'home' | 'financial' | 'business';
-export interface PriceModel { kind: 'gbm' | 'jump' | 'mean_reverting'; mu: number; sigma: number; [k: string]: number | string }
+export interface PriceModel { kind: 'gbm' | 'jump' | 'mean_reverting'; mu: number; sigma: number; mu_se?: number; jump_intensity?: number; jump_mean?: number; jump_sd?: number; kappa?: number; value_se?: number; source?: string }
 export interface Development { year: number; uplift: number; probability: number }
 export interface Asset {
   detail?: string | null; official_price?: number | null; appraisal_value?: number | null; valuation_date?: string | null; price_source?: string; resident?: boolean; resided_years?: number; regulated_area?: boolean; cohabit_heir?: string | null; cohabit_since?: number | null;
@@ -40,7 +40,7 @@ export interface PlanRow {
   id: string; code: string; name: string; status: 'beneficial' | 'not_beneficial' | 'benchmark' | 'rejected';
   needs_expert: boolean; findings: Finding[]; metrics: Metrics;
   steps: { year: number; text: string; trigger: string | null }[];
-  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean };
+  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean }; plan?: Record<string, unknown>;
 }
 export interface Transaction {
   kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
@@ -62,7 +62,7 @@ export interface RuleRow {
 export interface Analysis {
   meta: {
     engine_version: string; generated_at: string; scenario_id: string; rule_version: string; rules_as_of: string; law_mode: string;
-    paths: number; evaluations: number; pruned: Record<string, number>; tax_tolerance: number; stage1_limit?: number; professional_review: string; synthetic: boolean;
+    paths: number; evaluations: number; pruned: Record<string, number>; tax_tolerance: number; stage1_limit?: number; seed?: number; professional_review: string; synthetic: boolean;
   };
   family: Family;
   balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, number | string | Record<string, number>>[]; consolidated: Record<string, number> };
@@ -75,11 +75,41 @@ export interface Analysis {
   filing: import('@/lib/planner/types').Filing; rules: RuleRow[]; input_warnings: string[]; limitations: string[];
 }
 interface Fan { p5: number[]; p50: number[]; p95: number[]; samples: number[][] }
+export interface MacroFactors { land_stock: number; land_rate: number; stock_rate: number; land_share?: number; stock_share?: number }
+/** 같은 문제를 푼 최적화 기법 하나의 기록 */
+export interface MethodRow {
+  method: 'BEAM' | 'LP' | 'MIP' | 'ROBUST' | 'BAYES'; plan_id: string | null; evaluations: number; seconds: number;
+  gap?: number; variables?: number; constraints?: number; binaries?: number; regret?: number; cases?: string[]; model_tax?: number | null;
+}
+export interface Calibration {
+  source: { name: string; source: string; url: string | null; note: string | null }; years: [number, number]; n: number; mu: number; mu_se: number; mu_ci: [number, number];
+  sigma_raw: number; sigma: number; sigma_ci: [number, number]; smoothing: number; best_model: string; clear_winner: boolean; within_year_sd?: number | null; dropped_years?: number[];
+  models: { kind: PriceModel['kind']; aicc: number; params: { sigma: number; [k: string]: number } }[]; history: { year: number; change: number }[];
+  backtest: { n: number; coverage: number; target: number; p_value: number; mae: number; mae_flat: number; log_score_gain: number; rows: [number, number, number, number][] } | null;
+}
+export interface MarketData {
+  series: Record<string, Calibration>; macro: { years: [number, number]; n: number; corr: MacroFactors; lo: MacroFactors; hi: MacroFactors };
+  rate: { now: number; last_year: number; n: number; ou: { kappa: number; theta: number; sigma: number; aicc: number }; cir: { kappa: number; theta: number; sigma: number; aicc: number; feller: boolean } };
+}
+interface Estimate { mean: number; se: number; gain: number | null }
+export interface PrecisionSide {
+  wealth: Estimate; tax: Estimate; quantiles: Record<'p5' | 'p25' | 'p50' | 'p75' | 'p95' | 'var95' | 'es95', { value: number; lo: number; hi: number }>;
+  tax_dist: Record<'p5' | 'p50' | 'p95', number>; p_shortfall: number; p_forced_sale: number; max_gap: number; max_gap_p99: number; max_gap_worst: number;
+}
+interface Gains { antithetic: number; control: number; qmc: number }
+export interface PrecisionResult {
+  paths: number; seed: number; method: 'mc' | 'qmc'; seconds: number; same: boolean; w0: number; hold: PrecisionSide; plan: PrecisionSide; gains: { wealth: Gains; tax: Gains; difference?: Gains };
+  difference: { wealth: Estimate; tax: Estimate; p_better: number } | null; convergence: { paths: number; mean: number; lo: number; hi: number }[]; sources: { source: string; width: number; removed: number }[];
+}
+export interface SplitResult {
+  tranches: number; states: number; dp: { split: number; once: number }; policies: Record<'now' | 'never' | 'decade' | 'once' | 'split', { cost: number; se: number }>;
+  plan: { year: number; price: number; share: number; left: number; mean_share: number; probability: number; if_price: { ratio: number; share: number }[] }[]; limits: string[];
+}
 /** 계산에 실제로 쓴 확률 모형과 탐색 기록 */
 export interface ModelView {
   years: number[]; bins: number[]; correlation: number[][]; t_dof: number | null; mortality: string;
-  assets: (Fan & { id: string; name: string; value: number; params: { kind: string; mu: number; sigma: number; mu_se?: number; jump_intensity?: number; jump_mean?: number; jump_sd?: number; kappa?: number }; development: Development | null })[];
-  rate: Fan & { kappa: number; sigma: number };
+  assets: (Fan & { id: string; name: string; value: number; params: { kind: string; mu: number; sigma: number; mu_se?: number; jump_intensity?: number; jump_mean?: number; jump_sd?: number; kappa?: number; value_se?: number; source?: string }; development: Development | null })[];
+  rate: Fan & { kappa: number; sigma: number; kind?: 'ou' | 'cir'; now?: number; mean?: number }; macro?: MacroFactors | null; methods?: MethodRow[];
   survival: { id: string; name: string; p: number[] }[];
   trace: { step: string; tried: number; passed: number; best_utility: number | null; best_tax: number | null }[];
   search_paths: number; risk_aversion: number; liquidity_aversion: number; min_benefit: number;
@@ -95,6 +125,7 @@ export interface CorporateDesign {
   deemed_limit?: number; wealth_vs_personal?: number; tax_vs_personal?: number; close?: string[]; rows: CorporateRow[];
 }
 export interface StoppingResult {
+  split?: SplitResult;
   cost_gift_now: number; cost_never_gift: number; cost_optimal: number; saving_vs_now: number; saving_vs_never: number;
   gift_now_is_optimal: boolean; lsmc_check: number; p_gift_exercised: number; expected_year: number | null;
   rule: { t: number; year: number; gift_if_ratio_from: number | null; gift_if_ratio_to: number | null; always: boolean; never: boolean; exercise_probability: number }[];

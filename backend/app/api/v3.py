@@ -13,15 +13,20 @@ import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from functools import lru_cache
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from app.succession import ENGINE_VERSION
 from app.succession.corporate import CorpInput, compare
-from app.succession import law_connector
+from app.succession import calibrate, law_connector
 from app.succession.demo import GROWTH, demo_corporate_family, demo_family
 from app.succession.model import Family
+from app.succession.multistop import solve_split
+from app.succession.precision import PrecisionRequest, refine
 from app.succession.report import build_pdf
 from app.succession.rulebook import RuleBook
 from app.succession.service import LIMITATIONS, AnalyzeRequest, analyze, balance_sheet, input_warnings, snapshot
@@ -56,11 +61,11 @@ def _sweep(now: float):
         del _jobs[k]
 
 
-def _work(jid: str, req: AnalyzeRequest):
+def _work(jid: str, task: Callable[[Callable[[str], None]], dict]):
     job = _jobs[jid]
     job["status"] = "running"
     try:
-        job["result"] = analyze(req, lambda s: job.update(stage=s))
+        job["result"] = task(lambda s: job.update(stage=s))
         job["status"] = "done"
     except ValueError as e:
         job.update(status="error", error=str(e))
@@ -106,8 +111,7 @@ def now(fam: Family):
     return snapshot(fam)
 
 
-@router.post("/analyze", status_code=202)
-def start(req: AnalyzeRequest, who: str = Depends(caller)):
+def _queue(kind: str, who: str, task: Callable) -> dict:
     now = time.time()
     with _lock:
         _sweep(now)
@@ -120,9 +124,44 @@ def start(req: AnalyzeRequest, who: str = Depends(caller)):
             raise HTTPException(503, "계산 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요")
         h.append(now)
         jid = secrets.token_urlsafe(24)
-        _jobs[jid] = {"status": "queued", "created": now, "owner": who, "stage": "대기"}
-    _pool.submit(_work, jid, req)
+        _jobs[jid] = {"status": "queued", "created": now, "owner": who, "stage": "대기", "kind": kind}
+    _pool.submit(_work, jid, task)
     return {"job_id": jid}
+
+
+@router.post("/analyze", status_code=202)
+def start(req: AnalyzeRequest, who: str = Depends(caller)):
+    return _queue("analysis", who, lambda say: analyze(req, say))
+
+
+@router.post("/precision", status_code=202)
+def precision(req: PrecisionRequest, who: str = Depends(caller)):
+    """고른 방법 하나를 최대 50만 경로로 다시 계산한다."""
+    return _queue("precision", who, lambda say: refine(req, say))
+
+
+class SeriesText(BaseModel):
+    text: str = Field(min_length=10, max_length=2_000_000)
+
+
+@lru_cache
+def _public() -> dict:
+    return {"series": {k: calibrate.fit_series(k) for k in ("land", "kospi")}, "rate": calibrate.rate_fit(), "macro": calibrate.macro_fit()}
+
+
+@router.get("/market-data")
+def market_data():
+    """공표 통계로 추정한 상승률·변동성·금리·요인 상관과 과거 검증."""
+    return _public()
+
+
+@router.post("/calibrate")
+def calibrate_text(x: SeriesText):
+    """붙여 넣은 지수나 실거래 표로 추정한다. 원자료는 저장하지 않는다."""
+    try:
+        return calibrate.fit_text(x.text)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 def _job(jid: str, who: str) -> dict:
@@ -141,6 +180,8 @@ def job(jid: str, who: str = Depends(caller)):
 @router.get("/jobs/{jid}/report.pdf")
 def report(jid: str, who: str = Depends(caller)):
     j = _job(jid, who)
+    if j["kind"] != "analysis":
+        raise HTTPException(404, "보고서가 없는 계산입니다")
     if j["status"] != "done":
         raise HTTPException(409, "아직 계산이 끝나지 않았습니다")
     return Response(build_pdf(j["result"]), media_type="application/pdf",
@@ -156,7 +197,8 @@ def forget(jid: str, who: str = Depends(caller)):
 
 @router.post("/stopping")
 def stopping(x: StoppingInput):
-    return solve(x, RuleBook(date.today()))
+    rb = RuleBook(date.today())
+    return {**solve(x, rb), "split": solve_split(x, rb)}
 
 
 @router.post("/corporate")

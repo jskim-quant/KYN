@@ -10,11 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from itertools import permutations
+from time import time
 
 import numpy as np
 
 from .model import Action, AssetKind, Family, Plan, Trigger, equity
-from . import design
+from . import design, mathopt
 from .rulebook import RuleBook
 from .simulate import CORP, Market, Result, Simulator, build_market
 from .substance import FUNDING_CODES, Finding, check_plan, check_result
@@ -365,6 +366,8 @@ class Optimizer:
         self.evaluations = 0
         self.base = {}
         self.pruned: dict[str, int] = {}
+        self.big: Result | None = None
+        self.lead: dict | None = None  # 미세 조정 전 가장 나은 조합
         self.trace: list[dict] = []  # 탐색 단계마다 만든 조합 수와 그때까지 가장 나은 값
 
     def _simulate(self, plan: Plan, mk: Market) -> Result:
@@ -442,6 +445,7 @@ class Optimizer:
             self._log(f"거래 {_ + 2}개 조합", tried, grown)
         # 이산 후보에서 고른 해를 금액·지분·시점의 연속 공간에서 다시 다듬는다
         lead = {id(x): x for x in (max(archive, key=lambda i: i["utility"]), min(archive, key=lambda i: i["tax"]))} if archive else {}
+        self.lead = max(archive, key=lambda i: i["utility"], default=None)
         tuned = [self.refine(x, bench, key) for x, key in zip(lead.values(), (lambda i: i["utility"], lambda i: -i["tax"]))]
         archive += [x for x in tuned if all(x["plan"].actions != y["plan"].actions for y in archive)]
         picks = top(archive, 10)
@@ -495,6 +499,87 @@ class Optimizer:
         self._log("금액·지분·시점 미세 조정", tried, passed)
         return best
 
+    def repair(self, plan: Plan, bench: Result) -> dict | None:
+        """수리계획의 답은 단순화한 문제의 답이다. 실제 시뮬레이터에서 실행되는 가장 큰 규모로 줄인다."""
+        best = None
+        givers = {a.source for a in plan.actions}
+        views = [plan.actions, [a for a in plan.actions if a.year == 0]] + ([[a for a in plan.actions if a.source == g] for g in sorted(givers)] if len(givers) > 1 else [])
+        for part in views:
+            for k in (1.0, .85, .7, .55, .4, .25) if part else ():
+                acts = [a.model_copy(update={"fraction": round(a.fraction * k, 4)}) if a.kind == "gift_asset" else a.model_copy(update={"amount": int(a.amount * k)}) for a in part]
+                x = self._score(plan.model_copy(update={"actions": order(acts)}), bench)
+                if x and (best is None or x["utility"] > best["utility"]):
+                    best = x
+        return best
+
+    def confirm(self, x: dict) -> dict | None:
+        """작은 표본에서는 통과했지만 최종 표본에서 걸리는 계획은 규모를 줄여 다시 본다."""
+        self.big = self.big or self._simulate(Plan(id="B", name="B"), self.mk)
+        for k in (1.0, .9, .75, .6, .45):
+            acts = [a.model_copy(update={"fraction": round(a.fraction * k, 4)}) if a.kind == "gift_asset" and k < 1 else a for a in x["plan"].actions]
+            p = x["plan"].model_copy(update={"actions": acts})
+            if not any(f.level == "reject" for f in check_result(p, self._simulate(p, self.mk), self.big)):
+                return {**x, "plan": p}
+        return None
+
+    def bayes(self, start: dict, bench: Result, budget: int = 48) -> tuple[dict, int]:
+        """가장 나은 조합의 금액과 시점을 Gaussian process로 다시 찾는다. 미세 조정과 같은 횟수를 쓴다."""
+        acts, last, memo = start["plan"].actions, min(self.fam.assumptions.horizon - 1, 12), {}
+        slots = [(i, "size") for i, a in enumerate(acts) if a.kind not in {"invest", "sell", "found_corp"} and not a.trigger and (a.asset_id or a.amount)]
+        slots += [(i, "year") for i, a in enumerate(acts) if a.kind in {"gift_asset", "gift_cash"} and not a.trigger]
+        slots = slots[:8]
+        if not slots:
+            return start, 0
+
+        def plan(u) -> Plan:
+            new = list(acts)
+            for v, (i, what) in zip(u, slots):
+                a = new[i]
+                if what == "year":
+                    new[i] = a.model_copy(update={"year": int(round(v * last))})
+                elif a.asset_id and a.kind != "borrow":
+                    m = 4 ** (2 * v - 1)
+                    new[i] = a.model_copy(update={"fraction": round(min(1.0, a.fraction * m), 4), **({"bank_loan": int(a.bank_loan * m)} if a.bank_loan else {})})
+                else:
+                    new[i] = a.model_copy(update={"amount": int(a.amount * 4 ** (2 * v - 1))})
+            return start["plan"].model_copy(update={"actions": order(new)})
+
+        def f(u):
+            x = self._score(plan(u), bench)
+            memo[tuple(u)] = x
+            return x["utility"] if x else None
+
+        x0 = np.array([.5 if w == "size" else min(acts[i].year / last, 1.0) for i, w in slots])
+        u, _, tried = mathopt.bayes(f, len(slots), x0, budget)
+        found = memo.get(tuple(u))
+        return (found if found and found["utility"] > start["utility"] else start), tried
+
+    def lab(self, bench: Result) -> tuple[list[Plan], list[dict]]:
+        """같은 문제를 다른 최적화 기법으로 풀어 후보를 더한다. 채택 여부는 다른 후보와 똑같이 최종 표본으로 정한다."""
+        elder = _elder(self.fam)
+        sp = next(m.spouse_id for m in self.fam.members if m.id == elder)
+        plans, rows = [], []
+        n0 = self.evaluations
+        for r in mathopt.solve_all(self.fam, self.rules, self.search_mk, [d for d in (elder, sp) if d], self.base):
+            t = time()
+            x = self.repair(r["plan"], bench) if r["plan"].actions else None
+            row = {k: r[k] for k in ("method", "gap", "variables", "constraints", "seconds")} | {k: r[k] for k in ("binaries", "regret", "cases") if k in r}
+            row |= {"model_tax": None if r["method"] == "ROBUST" else r["objective"], "plan_id": None}
+            x = x and self.confirm(self.refine(x, bench, lambda i: i["utility"], 24))
+            if x:
+                plans.append(x["plan"].model_copy(update={"id": f"M-{r['method']}", "code": "OPT", "name": describe(self.fam, x["plan"])}))
+                row["plan_id"] = plans[-1].id
+            row |= {"evaluations": self.evaluations - n0, "seconds": round(row["seconds"] + time() - t, 1)}
+            n0 = self.evaluations
+            rows.append(row)
+        if self.lead:
+            t = time()
+            x, tried = self.bayes(self.lead, bench)
+            x = self.confirm(x) or self.lead
+            plans.append(x["plan"].model_copy(update={"id": "M-BAYES", "code": "OPT", "name": describe(self.fam, x["plan"])}))
+            rows.append({"method": "BAYES", "plan_id": "M-BAYES", "evaluations": tried, "seconds": round(time() - t, 1)})
+        return plans, rows
+
     def fund(self, plan: Plan, bench: Result) -> Plan:
         """세금 재원이 없는 계획에 매각이나 담보대출을 붙여 본다. 가능한 것 중 효용이 가장 높은 것을 쓴다."""
         if not self._screen(plan):
@@ -531,8 +616,14 @@ class Optimizer:
     def run(self, extra: list[Plan] = ()) -> dict:
         bench = self._simulate(Plan(id="T-S01", code="S01", name="현재 구조 유지·상속"), self.mk)
         small = self._simulate(Plan(id="B", name="B"), self.search_mk)
-        plans = [self.fund(p, small) for p in template_plans(self.fam)] + list(extra) + self.search()
-        ev = [self.evaluate(p, bench) for p in plans]
+        plans = [self.fund(p, small) for p in template_plans(self.fam)] + list(extra)
+        t, n = time(), self.evaluations
+        found = self.search()
+        beam = {"method": "BEAM", "evaluations": self.evaluations - n, "seconds": round(time() - t, 1)}
+        extra_plans, methods = self.lab(small)
+        ev = [self.evaluate(p, bench) for p in plans + found + extra_plans]
+        beam["plan_id"] = max((e for e in ev if not e.rejected and e.plan.id.startswith("O-")), key=lambda e: e.metrics["utility"], default=ev[0]).plan.id
+        methods = [beam, *methods]
         elder = _elder(self.fam)
         rows, info = design.compare(self, bench, small, elder, _next(self.fam, elder, 1), _next(self.fam, elder, 2))
         ev += [s.evaluated for s in rows]
@@ -568,7 +659,7 @@ class Optimizer:
         front = pareto([e for e in ok])
         return {"benchmark": hold, "evaluated": ev, "slots": slots, "pareto": front,
                 "corporate": corporate, "worth_it": ok_worth, "stage1_limit": limit,
-                "evaluations": self.evaluations, "pruned": self.pruned, "trace": self.trace}
+                "evaluations": self.evaluations, "pruned": self.pruned, "trace": self.trace, "methods": methods}
 
     def order_sensitivity(self, plan: Plan) -> list[dict]:
         """같은 거래들의 실행 연도를 서로 바꿨을 때의 결과."""

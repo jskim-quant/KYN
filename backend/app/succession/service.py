@@ -14,7 +14,7 @@ from .model import AssetKind, Family, Plan
 from .mortality import SOURCE as LIFE_TABLE
 from .optimize import Evaluated, Optimizer, Settings, corp_names, describe, label
 from .rulebook import RuleBook
-from .simulate import PORTFOLIO, Simulator, build_market, default_correlation
+from .simulate import PORTFOLIO, Simulator, build_market, correlation
 
 SLOTS = {
     "max_tax_saving": "합법적 절세 효과 최대화", "balanced": "절세·자산성장 균형", "conservative": "보수적 자산보존",
@@ -48,7 +48,7 @@ LIMITATIONS = [
     "보유세는 입력값이 있으면 그 값을, 없으면 공시가격으로 재산세와 종합부동산세를 계산한다. 공시가격은 시장가격과 같은 비율로 변한다고 가정하고 세부담 상한은 반영하지 않는다.",
     "분석기간 말에 생존한 부모·조부모는 그 시점에 상속이 일어난다고 보고 남은 세금을 확정한다.",
     "토지가 비사업용인지, 자산의 세법상 평가액이 얼마인지는 사용자 입력을 따른다.",
-    "Beam search 결과라 전역 최적해임을 증명하지 못한다.",
+    "여러 최적화 기법을 함께 쓰지만 전체 문제의 전역 최적해임을 증명하지는 못한다. LP와 MIP의 증명은 단순화한 증여 배분 문제에만 해당한다.",
     "해외 거주자의 외국 세금(예: 독일 증여세)은 계산하지 않고 경고만 한다.",
 ]
 
@@ -142,7 +142,7 @@ def _row(e: Evaluated, fam: Family, worth: dict) -> dict:
             "needs_expert": any(f["level"] == "expert_review" for f in review), "findings": review, "metrics": e.metrics,
             "steps": [{"year": fam.assumptions.base_year + a.year, "text": label(fam, a),
                        "trigger": _trigger(fam, a)} for a in e.plan.actions],
-            "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan, "in_kind": e.plan.in_kind}}
+            "plan": e.plan.model_dump(mode="json"), "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan, "in_kind": e.plan.in_kind}}
 
 
 def _trigger(fam: Family, a) -> Optional[str]:
@@ -276,7 +276,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
         detail[e.plan.id]["hist"] = explain.histogram(e.result.settled, bins)
         detail[e.plan.id]["convergence"] = explain.convergence(e.result.settled, hold.result.settled) if e is not hold else []
     a = fam.assumptions
-    corr = np.array(a.correlation) if a.correlation else default_correlation([x.kind for x in fam.assets] + [AssetKind.FINANCIAL])
+    corr = correlation(fam)
     body = json.dumps(req.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
     out = {
         "meta": {"engine_version": ENGINE_VERSION, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -292,7 +292,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
         "recommendations": [{"slot": k, "title": SLOTS[k], "plan_id": e.plan.id if e else None,
                              "verdict": _verdict(e, hold, res["worth_it"])} for k, e in slots.items()],
         "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "corporate": res["corporate"], "detail": detail,
-        "model": {**explain.market_view(fam, opt.mk, corr), "bins": bins.tolist(), "trace": res["trace"], "search_paths": s.search_paths,
+        "model": {**explain.market_view(fam, opt.mk, corr), "bins": bins.tolist(), "trace": res["trace"], "methods": res["methods"], "search_paths": s.search_paths,
                   "risk_aversion": s.risk_aversion, "liquidity_aversion": s.liquidity_aversion, "min_benefit": s.min_benefit},
         "robustness": robust, "sequence": sequence, "rules": rb.citations(),
         "filing": rb.params(date(fam.assumptions.base_year, 12, 31))["filing_deadlines"],

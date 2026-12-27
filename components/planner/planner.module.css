@@ -165,6 +165,13 @@ button.person { cursor: pointer; }
 .taskHead b { font-size: 16px; }
 .taskHead[data-done='true'] b { color: var(--ink-soft); text-decoration: line-through; }
 .taskBody { margin-left: 36px; }
+.paste { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 10px; font: inherit; font-size: 16px; color: var(--ink); background: var(--bg); border: 1px solid var(--line-strong); resize: vertical; }
+.estimate { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.estimate dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin: 0; }
+.estimate dt { font-size: 13px; color: var(--ink-soft); }
+.estimate dd { margin: 2px 0; font-size: 18px; font-weight: 700; }
+.estimate small { font-size: 13px; color: var(--ink-soft); }
+.estimate a { text-decoration: underline; }
 .taskBody .field { max-width: 260px; margin-top: 12px; }
 
 @media (max-width: 760px) {

@@ -6,6 +6,7 @@ import { netWorth, removeParty, type Issue } from '@/lib/planner/family';
 import GenerationMap from './GenerationMap';
 import { FindButton } from './Finder';
 import { usePlanner } from './Provider';
+import PriceData from './PriceData';
 import Recipients from './Recipients';
 import s from './planner.module.css';
 
@@ -271,12 +272,19 @@ function AssetEditor({ a, f, parties, set, remove }: { a: Asset; f: Family; part
         <div className={s.grid}>
           <Num label="연 상승률 (%)" value={a.price.mu} scale={0.01} step={0.5} minus onChange={(v) => set({ price: { ...a.price, mu: v ?? 0 } })} />
           <Num label="연 변동성 (%)" value={a.price.sigma} scale={0.01} step={1} onChange={(v) => set({ price: { ...a.price, sigma: v ?? 0 } })} />
+          <Pick label="가격이 움직이는 방식" value={a.price.kind} onChange={(v) => set({ price: { ...a.price, kind: v as Asset['price']['kind'], ...(v === 'jump' && !a.price.jump_intensity ? { jump_intensity: 0.05, jump_mean: -0.1, jump_sd: 0.15 } : {}) } })} items={[['gbm', '꾸준히 오르내림'], ['jump', '가끔 크게 꺾임'], ['mean_reverting', '추세로 되돌아옴']]} />
+          {a.price.kind === 'jump' && <Num label="급변이 오는 횟수 (100년에)" value={a.price.jump_intensity ?? 0} scale={0.01} step={1} onChange={(v) => set({ price: { ...a.price, jump_intensity: Math.min(5, Math.max(0, v ?? 0)) } })} />}
+          {a.price.kind === 'jump' && <Num label="급변 때 평균 변화 (로그 %)" value={a.price.jump_mean ?? 0} scale={0.01} step={5} minus onChange={(v) => set({ price: { ...a.price, jump_mean: Math.min(2, Math.max(-2, v ?? 0)) } })} />}
+          {a.price.kind === 'mean_reverting' && <Num label="되돌아오는 속도 (κ)" value={a.price.kappa ?? 0.2} step={0.1} onChange={(v) => set({ price: { ...a.price, kappa: Math.min(5, Math.max(0, v ?? 0)) } })} />}
+          <Num label="상승률이 틀릴 수 있는 폭 (%p)" value={a.price.mu_se ?? 0} scale={0.01} step={0.5} onChange={(v) => set({ price: { ...a.price, mu_se: Math.min(0.2, Math.max(0, v ?? 0)) } })} />
+          {estate && <Num label="지금 가격이 틀릴 수 있는 폭 (%)" value={a.price.value_se ?? 0} scale={0.01} step={5} onChange={(v) => set({ price: { ...a.price, value_se: Math.min(0.5, Math.max(0, v ?? 0)) } })} />}
           <Num label="연 유지비 (억)" value={a.annual_expense} scale={EOK} step={0.01} onChange={(v) => set({ annual_expense: v ?? 0 })} />
           <Num label="대출금리 (%)" value={a.loan_rate} scale={0.01} step={0.1} onChange={(v) => set({ loan_rate: v ?? 0 })} />
           {estate && <Pick label="얼마나 빨리 팔리나요" value={String(a.forced_sale_discount ?? 0.15)} onChange={(v) => set({ forced_sale_discount: Number(v) })} items={SPEED.some(([k]) => k === String(a.forced_sale_discount ?? 0.15)) ? SPEED : [...SPEED, [String(a.forced_sale_discount), `직접 정한 값 (급매 ${Math.round(Number(a.forced_sale_discount) * 100)}% 할인)`]]} />}
           <Num label="팔 때 비용 (%)" value={Number(a.selling_cost ?? 0.01)} scale={0.01} step={0.1} onChange={(v) => set({ selling_cost: v ?? 0 })} />
         </div>
       </details>
+      {a.kind !== 'business' && <Lazy title="실제 자료로 상승률 추정하기"><PriceData a={a} set={set} /></Lazy>}
       <details className={s.more}>
         <summary>가격 근거와 개발계획</summary>
         <p className={s.note}>감정평가액은 기록만 해요. 상속세와 증여세에 쓰려면 위의 세법상 평가액에 직접 넣어 주세요.</p>
@@ -295,6 +303,12 @@ function AssetEditor({ a, f, parties, set, remove }: { a: Asset; f: Family; part
       </details>
       <button type="button" className={s.quiet} onClick={remove}>이 자산 지우기</button>
     </div>);
+}
+
+/** 펼칠 때만 안쪽을 그린다 */
+function Lazy({ title, children }: { title: string; children: React.ReactNode }) {
+  const [on, setOn] = useState(false);
+  return <details className={s.more} onToggle={(e) => setOn(e.currentTarget.open)}><summary>{title}</summary>{on && children}</details>;
 }
 
 function CorpEditor({ c, f, parties, edit, remove }: { c: Corporation; f: Family; parties: [string, string][]; edit: (f: Family) => void; remove: () => void }) {
