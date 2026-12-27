@@ -40,7 +40,6 @@ SIMPLER = .01        # 목표값 차이가 이보다 작으면 같다고 본다
 GOALS = {"tax": "절세 극대화", "robust": "위험 대비 세후 자산 극대화", "growth": "기대 자산성장 극대화"}
 # 세금 효과가 해석이나 확인되지 않은 규칙에 달린 거래. 계산은 보여 주되 추천하지 않는다
 UNCLEAR = {"UNEQUAL_ISSUE", "CONTRIBUTION", "UNEQUAL_REDUCTION", "UNFAIR_MERGER", "MERGER", "LOAN_SPLIT", "DE_GIFT_TAX", "NONRESIDENT", "EXCHANGE"}
-PENDING = {"merge"}  # 합병 취득세의 부가세목이 pending_review
 
 
 class FrontierRequest(BaseModel):
@@ -578,7 +577,7 @@ class Frontier:
             f = check_plan(self.fam, p)
             hard = sorted({x.code for x in f if x.level == "reject"}
                            | ({"TOO_MANY"} if deals(p) > 2 * MAX_DEALS else set()))
-            review = sorted({x.message for x in f if x.code in UNCLEAR} | ({"합병 취득세에 붙는 부가세의 근거를 아직 확인하지 못했다"} if any(a.kind in PENDING for a in p.actions) else set()))
+            review = sorted({x.message for x in f if x.code in UNCLEAR})
             pt = {"id": f"P{len(self.points):04d}", "plan": p, "origin": origin, "x": decisions(self.fam, p), "hard": hard, "review": review, "m": None,
                   "advice": sorted({x.message for x in f if x.level == "expert_review"})}
             self.points[k] = pt

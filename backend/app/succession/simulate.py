@@ -761,14 +761,15 @@ class Simulator(CapitalMixin):
         self.loan[a, j] += loan
         self.dep[a, j] += dep
 
-    def _acq_tax(self, a: int, value, debt, asset_mv, corp: bool):
+    def _acq_tax(self, a: int, value, debt, asset_mv, corp: bool, only_home=False):
+        """only_home: 1세대 1주택자가 배우자나 직계에게 주는 집. 무상취득 중과에서 빠진다(지방세법 시행령 제28조의6 제2항)."""
         r = self.p["acquisition"]
         if not self.re[a]:
             return np.zeros(self.N)
         if self.kind[a] == AssetKind.HOME:
             x = self.fam.assets[a]
             heavy = x.regulated_area and asset_mv.max() >= r["gift_housing_regulated_min"]
-            g = r["gift_housing_regulated"] if heavy else r["gift"]
+            g = np.where(only_home, r["gift"], r["gift_housing_regulated"]) if heavy else r["gift"]
             return value * g + debt * (r["corporate_housing"] if corp else r["sale_housing"])
         return value * r["gift"] + debt * r["sale_non_housing"]
 
@@ -786,7 +787,8 @@ class Simulator(CapitalMixin):
         if debt.any():
             part = np.divide(debt, val, out=np.zeros(self.N), where=val > 0)
             cgt = self._cgt(a, d, q * part, self.tv(a))
-        acq = self._acq_tax(a, net, debt, self.mv(a), False)
+        kin = self.rel[self.ids[d], self.ids[r]][0] != "other_relative"
+        acq = self._acq_tax(a, net, debt, self.mv(a), False, (self._homes(d) <= 1) if kin else False)
         top = np.zeros(self.N)
         if act.donor_pays_tax:
             avail = np.maximum(self.cash[d] - cgt - self.a.cash_reserve, 0) * ok

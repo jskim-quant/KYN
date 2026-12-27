@@ -38,6 +38,7 @@ class Rule:
     reviewer: str | None
     note: str
     parameters: dict[str, Any]
+    also: tuple[str, ...] = ()
     jurisdiction: str = "KR"
     retrieved_at: str = "2026-12-27"
 
@@ -70,7 +71,7 @@ def _load(path: Path) -> list[Rule]:
             promulgation_date=raw.get("promulgation_date"), source_url=raw.get("source_url"),
             source_hash=hashlib.sha256(body.encode()).hexdigest()[:16],
             validation_status=raw["validation_status"], reviewer=raw.get("reviewer"),
-            note=raw.get("note", ""), parameters=raw["parameters"],
+            note=raw.get("note", ""), parameters=raw["parameters"], also=tuple(raw.get("also", ())),
         ))
     by_id: dict[str, list[Rule]] = {}
     for r in rules:

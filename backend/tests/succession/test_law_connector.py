@@ -99,6 +99,20 @@ def test_failure_keeps_the_last_good_copy(monkeypatch, tmp_path):
     assert bad["error"] and bad["articles"] == 1 and not bad["running"]
 
 
+def test_daily_check_runs_again_when_rules_point_elsewhere(monkeypatch, tmp_path):
+    monkeypatch.setattr(lc, "FRESH", tmp_path / "law_text.json")
+    monkeypatch.setattr(lc, "BASE", tmp_path / "none.json")
+    monkeypatch.setattr(lc, "EXTRA", {})
+    rules = [R("a", LAW, "제26조")]
+    monkeypatch.setattr(lc, "_rules", lambda: rules)
+    get = server({("26", "20260102"): "가", ("53", "20260102"): "나"})
+    assert lc.main(["auto"], get=get) == 0 and len(get.calls) > 1
+    n = len(get.calls)
+    assert lc.main(["auto"], get=get) == 0 and len(get.calls) == n
+    rules.append(R("b", LAW, "제53조"))
+    assert lc.main(["auto"], get=get) == 0 and len(get.calls) > n
+
+
 def test_answers_quote_the_text_in_force_on_that_day(monkeypatch):
     rows = [{"law": LAW, "no": "53", "title": "증여재산 공제", "from": d, "number": "1", "text": t, "hash": t} for d, t in (("20260102", "옛 문구"), ("20280101", "새 문구"))]
     monkeypatch.setattr(lc, "stored", lambda: {"articles": rows, "laws": [], "checked_at": ""})

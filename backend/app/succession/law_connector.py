@@ -9,7 +9,7 @@
 사용 (backend 폴더에서)
   python -m app.succession.law_connector check    연결 확인
   python -m app.succession.law_connector update   조문 수집과 비교
-  python -m app.succession.law_connector auto     마지막 확인이 하루 넘었을 때만 update
+  python -m app.succession.law_connector auto     마지막 확인이 하루 넘었거나 규칙이 가리키는 조문이 바뀌었을 때만 update
 """
 from __future__ import annotations
 
@@ -28,9 +28,10 @@ from typing import Callable
 URL = "https://www.law.go.kr/lawmcp"
 SHORT = {"상증세법": "상속세 및 증여세법"}
 # 규칙에는 없지만 점검표와 질문하기에서 쓰는 조문
-EXTRA = {"상속세 및 증여세법": ["45", "47", "60", "61", "66"], "소득세법": ["94", "97", "104의3"], "종합부동산세법 시행령": ["2의4"], "국세기본법": ["14"], "민법": ["1112"], "지방세법 시행령": ["109"]}
+EXTRA = {"상속세 및 증여세법": ["45", "47", "60", "61", "66"], "소득세법": ["94", "97", "104의3"], "국세기본법": ["14"], "민법": ["1112"]}
 BASE = Path(__file__).parent / "rules" / "law_text.json"    # 규칙을 맞춰 볼 때 쓴 원문. git에 들어간다
 FRESH = Path(__file__).parent / "snapshots" / "law_text.json"  # 이 컴퓨터에서 마지막으로 받은 원문. git에 넣지 않는다
+ARTICLE = re.compile(r"제(\d+)조(?:의(\d+))?")
 UNTIL = 4  # 앞으로 몇 년 안에 시행될 개정까지 볼지
 
 
@@ -142,7 +143,9 @@ def refs(rule) -> set[tuple[str, str]]:
             a, b, sub = int(span[1]), int(span[2]), int(span[3] or 0)
             out |= {(here, str(n)) for n in range(a, b + 1)} | {(here, f"{b}의{k}") for k in range(2, sub + 1)}
         else:
-            out |= {(here, m[1] + (f"의{m[2]}" if m[2] else "")) for m in re.finditer(r"제(\d+)조(?:의(\d+))?", part)}
+            out |= {(here, m[1] + (f"의{m[2]}" if m[2] else "")) for m in ARTICLE.finditer(part)}
+    for part in getattr(rule, "also", ()):  # "법인세법 시행규칙 제43조"처럼 법령 이름을 모두 적는다
+        out |= {(part[:part.index(" 제")], m[1] + (f"의{m[2]}" if m[2] else "")) for m in ARTICLE.finditer(part)}
     return out
 
 
@@ -267,7 +270,8 @@ def main(argv: list[str], **kw) -> int:
         print("사용법: check, update, auto")
         return 2
     x = _read(FRESH)
-    if cmd == "auto" and x and datetime.now(timezone.utc) - datetime.fromisoformat(x["checked_at"]) < timedelta(days=1):
+    asked = x and {a["law"]: a["articles"] for a in x["laws"]} == wanted(_rules())
+    if cmd == "auto" and asked and datetime.now(timezone.utc) - datetime.fromisoformat(x["checked_at"]) < timedelta(days=1):
         return 0
     s = update(say=lambda law: print(f"{law} 조문을 받고 있어요", flush=True), **kw)
     if s["error"]:
