@@ -9,7 +9,7 @@ import type { Selection, Snapshot } from '@/lib/planner/types';
 
 interface Done { job: string; result: Analysis; key: string; opt: string }
 interface Planner {
-  base: '/dashboard' | '/demo'; demo: boolean; loading: boolean; familyName: string; hasFamily: boolean;
+  base: '/dashboard' | '/demo'; demo: boolean; loading: boolean; familyName: string; rename: (name: string) => Promise<boolean>; hasFamily: boolean;
   family: Family | null; edit: (f: Family) => void; key: string; problems: Issue[];
   dirty: boolean; saving: boolean; save: () => Promise<boolean>; where: 'account' | 'device' | 'none'; notes: string[]; clearNotes: () => void;
   error: string; setError: (e: string) => void;
@@ -61,7 +61,7 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
         if (!db) { await loadDemo('base'); return; }
         const x = await loadPlanner(db);
         if (!live || !x) return;
-        setFid(x.familyId); setFamilyName(x.familyName); setFamily(x.family); stored.current = x.family;
+        setFid(x.familyId); setFamilyName(x.familyName); const named = { ...x.family, name: x.familyName }; setFamily(named); stored.current = named;
         setSelection(x.selection); setNotes(x.notes); setWhere(x.where);
       } catch (e) { if (live) setError(msg(e)); } finally { if (live) setLoading(false); }
     })();
@@ -86,6 +86,20 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
   }, [dirty, demo]);
 
   const edit = (f: Family) => { setFamily(f); setDirty(true); };
+
+  /** 가족 이름은 따로 저장 단추 없이 바로 저장한다. 계산에는 쓰지 않는다. */
+  async function rename(name: string): Promise<boolean> {
+    const next = name.trim();
+    if (!next) return false;
+    if (db && fid) {
+      // 권한이 없으면 오류 없이 0줄이 바뀌므로 바뀐 줄을 확인한다
+      const { data, error: e } = await db.from('families').update({ name: next, updated_at: new Date().toISOString() }).eq('id', fid).select('id');
+      if (e || !data?.length) { setError('가족 이름을 저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.'); return false; }
+    }
+    setError(''); setFamilyName(next); setFamily((f) => (f ? { ...f, name: next } : f));
+    if (stored.current) stored.current = { ...stored.current, name: next };
+    return true;
+  }
 
   async function save(): Promise<boolean> {
     if (!family) return false;
@@ -133,7 +147,7 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
     });
   }
   const value: Planner = {
-    base: demo ? '/demo' : '/dashboard', demo, loading, familyName: demo ? family?.name ?? '' : familyName, hasFamily: demo || !!fid,
+    base: demo ? '/demo' : '/dashboard', demo, loading, familyName: demo ? family?.name ?? '' : familyName, rename, hasFamily: demo || !!fid,
     family, edit, key, problems, dirty: dirty && !demo, saving, save, where, notes, clearNotes: () => setNotes([]), error, setError,
     snapshot, snapshotError, opt, setOpt, run, stage, done, fresh: !!done && done.key === key && done.opt === JSON.stringify(opt), planId, look, selection, choose,
     progress: (k, p) => { if (selection) void keep({ ...selection, progress: { ...selection.progress, [k]: { ...selection.progress[k], ...p } } }); },

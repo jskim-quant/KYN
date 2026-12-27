@@ -33,8 +33,7 @@ export default function Settings() {
     getRules().then(setRules).catch(() => setRules([]));
   }, []);
   async function saveName() {
-    const { error } = await createClient().from('families').update({ name: name.trim(), updated_at: new Date().toISOString() }).eq('id', fid);
-    setSaid(error ? '이름을 저장하지 못했어요. 다시 시도해 주세요.' : '이름을 저장했어요.');
+    setSaid((await p.rename(name)) ? '이름을 저장했어요.' : '이름을 저장하지 못했어요. 다시 시도해 주세요.');
   }
   async function saveMacro() {
     const db = createClient();

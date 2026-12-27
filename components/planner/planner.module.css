@@ -33,7 +33,10 @@
 /* 상단 */
 .top { position: sticky; top: 0; z-index: 40; background: var(--bg); border-bottom: 1px solid var(--line); }
 .topRow { max-width: 960px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 32px; height: 64px; }
-.mark { font-family: var(--serif); font-size: 20px; font-weight: 600; letter-spacing: .08em; color: var(--ink); text-decoration: none; }
+/* 글꼴과 금색 K는 globals.css의 kyn-wordmark가 정한다. flex로 바꾸면 첫 글자 색이 사라진다. */
+.mark { font-size: 22px; line-height: 44px; }
+.familyName { max-width: 360px; margin-top: 16px; }
+.familyName input { font-weight: 700; }
 .nav { display: flex; gap: 28px; height: 100%; flex: 1; }
 .nav a { display: flex; align-items: center; height: 100%; color: var(--ink-soft); text-decoration: none; font-size: 15px; border-bottom: 2px solid transparent; border-top: 2px solid transparent; }
 .nav a[aria-current='page'] { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
@@ -42,8 +45,9 @@
 .menu summary { list-style: none; cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--ink-soft); }
 .menu summary::-webkit-details-marker { display: none; }
 .menu summary::after { content: ''; width: 6px; height: 6px; margin: -3px 0 0 8px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
-.menu > div { position: absolute; right: 0; top: 48px; min-width: 200px; background: var(--bg); border: 1px solid var(--line-strong); padding: 8px 0; }
+.menu > div { position: absolute; right: 0; top: 48px; min-width: 230px; background: var(--bg); border: 1px solid var(--line-strong); padding: 8px 0; }
 .menu > div > * { display: flex; justify-content: space-between; gap: 16px; width: 100%; box-sizing: border-box; min-height: 44px; align-items: center; padding: 0 16px; font: inherit; color: var(--ink); background: none; border: 0; text-align: left; text-decoration: none; cursor: pointer; }
+.menu .edit { color: var(--act); font-size: 13px; white-space: nowrap; }
 .menu > div > :hover { background: var(--paper-sink); }
 .strip { border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; }
 .strip > div { max-width: 960px; margin: 0 auto; padding: 8px 24px; min-height: 52px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
@@ -158,8 +162,7 @@ button.person { cursor: pointer; }
   .answer > b { font-size: 28px; }
 
   /* 엄지로 누르는 크기, 그리고 iPhone이 입력칸을 확대하지 않는 글자 크기 */
-  .small, .chip, .check, .mark, .pick select { min-height: 44px; }
-  .mark { display: flex; align-items: center; }
+  .small, .chip, .check, .pick select { min-height: 44px; }
   .field input, .field select, .pick select { font-size: 16px; min-height: 48px; }
   .chip { padding: 0 14px; }
 

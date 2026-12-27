@@ -37,6 +37,7 @@ export default function FamilyStep() {
   const p = usePlanner();
   const f = p.family!;
   const [open, setOpen] = useState('');
+  const [added, setAdded] = useState('');
   const worth = netWorth(f);
   const corps = f.corporations ?? [];
   const parties: [string, string][] = [...f.members, ...corps].map((x) => [x.id, x.name]);
@@ -67,7 +68,7 @@ export default function FamilyStep() {
       n = blank({ name: `${of.name} 부모`, birth_year: of.birth_year - 30, spouse_id: of.parent_ids[0] ?? null });
       members = members.map((m) => (m.id === of.id ? { ...m, parent_ids: [...m.parent_ids, n.id] } : m.id === n.spouse_id ? { ...m, spouse_id: n.id } : m));
     } else n = blank({ name: '본인', birth_year: 1965 });
-    p.edit({ ...f, members: [...members, n] }); setOpen(n.id);
+    p.edit({ ...f, members: [...members, n] }); setOpen(n.id); setAdded(n.id);
   }
   function addAsset() {
     const id = uuid();
@@ -93,10 +94,11 @@ export default function FamilyStep() {
         <button type="button" className={s.quiet} onClick={p.clearNotes}>확인했어요</button></div>}
 
       <section className={s.section}>
-        <div className={s.head}><h2>가족</h2>{f.members.length > 0 && <p className={s.note}>이름을 누르면 고칠 수 있어요. 배우자, 자녀, 부모도 거기서 추가해요.</p>}</div>
+        <FamilyName key={p.familyName} />
+        <div className={s.head} style={{ marginTop: 32 }}><h2>구성원</h2>{f.members.length > 0 && <p className={s.note}>사람을 누르면 이름을 바꾸고 배우자, 자녀, 부모를 추가할 수 있어요.</p>}</div>
         {f.members.length === 0 ? <div className={s.bar}><button type="button" className={s.primary} onClick={() => add('first')}>나부터 추가하기</button></div>
           : <GenerationMap family={f} worth={worth} selected={person?.id} onPick={toggle} />}
-        {person && <PersonEditor key={person.id} m={person} f={f} set={(x) => setMember(person.id, x)} edit={p.edit} add={(k) => add(k, person)} remove={() => remove(person.id)} close={() => setOpen('')} full={f.members.length >= 12} />}
+        {person && <PersonEditor key={person.id} isNew={added === person.id} m={person} f={f} set={(x) => setMember(person.id, x)} edit={p.edit} add={(k) => add(k, person)} remove={() => remove(person.id)} close={() => setOpen('')} full={f.members.length >= 12} />}
       </section>
 
       {f.members.length > 0 && <section className={s.section}>
@@ -148,12 +150,28 @@ export default function FamilyStep() {
 const debt = (a: Asset) => a.holdings.reduce((x, h) => x + h.loan + h.deposit, 0);
 const Issues = ({ xs }: { xs: Issue[] }) => <ul className={s.list}>{xs.map((x) => <li key={x.text}>{x.text}</li>)}</ul>;
 
-function PersonEditor({ m, f, set, edit, add, remove, close, full }: {
-  m: Member; f: Family; set: (x: Partial<Member>) => void; edit: (f: Family) => void; add: (k: 'spouse' | 'child' | 'parent') => void; remove: () => void; close: () => void; full: boolean;
+function FamilyName() {
+  const p = usePlanner();
+  const [name, setName] = useState(p.familyName);
+  const [said, setSaid] = useState('');
+  const send = async () => {
+    if (!name.trim()) { setName(p.familyName); return; }
+    if (name.trim() !== p.familyName) setSaid((await p.rename(name)) ? '' : '저장하지 못했어요');
+  };
+  return (
+    <label className={`${s.field} ${s.familyName}`}>가족 이름
+      <input value={name} maxLength={30} placeholder="예: 우리 가족" enterKeyHint="done" autoComplete="off" onChange={(e) => setName(e.target.value)} onBlur={send}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }} />
+      <span role="status">{said || (p.demo ? '예시라서 저장되지 않아요' : '입력하면 바로 저장돼요')}</span>
+    </label>);
+}
+
+function PersonEditor({ isNew, m, f, set, edit, add, remove, close, full }: {
+  isNew: boolean; m: Member; f: Family; set: (x: Partial<Member>) => void; edit: (f: Family) => void; add: (k: 'spouse' | 'child' | 'parent') => void; remove: () => void; close: () => void; full: boolean;
 }) {
   // 휴대폰에서는 입력칸이 지도 아래 화면 밖에 열리므로 그 자리로 옮겨 준다
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (window.matchMedia('(max-width: 760px)').matches) box.current?.scrollIntoView({ block: 'start' }); }, []);
+  useEffect(() => { if (window.matchMedia('(max-width: 760px)').matches) box.current?.scrollIntoView({ block: 'start' }); if (isNew) box.current?.querySelector('input')?.select(); }, [isNew]);
   const others: [string, string][] = [['', '없음'], ...f.members.filter((x) => x.id !== m.id).map((x) => [x.id, x.name] as [string, string])];
   const setSpouse = (id: string) => edit({ ...f, members: f.members.map((x) => {
     if (x.id === m.id) return { ...x, spouse_id: id || null };

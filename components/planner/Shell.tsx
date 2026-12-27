@@ -33,8 +33,9 @@ function Account() {
   }
   return (
     <details className={s.menu} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{familyName || '계정'}</summary>
+      <summary>내 계정</summary>
       <div>
+        {hasFamily && <Link href="/dashboard/family"><span>{familyName}</span><span className={s.edit}>이름 바꾸기</span></Link>}
         {hasFamily && code && <button type="button" onClick={async () => {
           try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError(`초대 코드: ${code}`); }
         }}><span>초대 코드 복사</span><span>{copied ? '복사됨' : code}</span></button>}
@@ -56,7 +57,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     <>
       <header className={s.top}>
         <div className={s.topRow}>
-          <Link href={p.demo ? '/' : '/dashboard'} className={s.mark}>KYN</Link>
+          <Link href={p.demo ? '/' : '/dashboard'} className={`kyn-wordmark ${s.mark}`}>KYN</Link>
           <nav className={s.nav} aria-label="승계 계획">
             {NAV.map(([to, label]) => <Link key={to} href={`${p.base}${to}`} aria-current={path === `${p.base}${to}` ? 'page' : undefined}>
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={ICON[to]} /></svg>{label}</Link>)}

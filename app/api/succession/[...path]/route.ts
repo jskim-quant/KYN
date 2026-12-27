@@ -49,6 +49,10 @@ async function forward(req: NextRequest, { params }: { params: { path: string[] 
   if (process.env.KYN_API_TOKEN) headers.authorization = `Bearer ${process.env.KYN_API_TOKEN}`;
   try {
     const res = await fetch(`${BACKEND}/v3/${path}${req.nextUrl.search}`, { method: req.method, headers, body, cache: 'no-store' });
+    // 이 주소에 KYN이 아닌 프로그램이 떠 있으면 없는 경로(404)나 못 쓰는 방식(405)이라고 답한다
+    if (res.status === 405 || (res.status === 404 && !path.startsWith('jobs/'))) {
+      return NextResponse.json({ detail: '계산 서버 자리에 다른 프로그램이나 예전 KYN 서버가 켜져 있어요. 모두 끄고 npm run phone으로 다시 켜 주세요' }, { status: 503 });
+    }
     const out = new NextResponse(res.status === 204 ? null : await res.arrayBuffer(), { status: res.status });
     for (const h of ['content-type', 'content-disposition']) {
       const v = res.headers.get(h);

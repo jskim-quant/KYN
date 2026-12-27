@@ -96,6 +96,7 @@ export function issues(f: Family): Issue[] {
     if (!c.past_net_income.some(Boolean)) add('check', 'corps', `${c.name}: 최근 순손익이 없어 주식 평가가 낮아질 수 있어요.`);
   });
   f.members.forEach((m) => {
+    if (!m.name.trim()) add('block', 'people', '이름이 빈 구성원이 있어요. 이름을 넣어 주세요.');
     if (m.net_income > 0 && !m.living_expense) add('check', 'people', `${m.name}: 생활비가 0원이에요. 현금이 실제보다 많이 쌓여요.`);
     if (m.net_income > 0 && !m.taxable_income) add('check', 'people', `${m.name}: 종합소득 과세표준이 0원이에요. 소득세가 적게 나와요.`);
     if (m.tax_residency !== 'KR') add('check', 'people', `${m.name}: 해외 거주자예요. 외국 세금은 계산하지 않아요.`);
