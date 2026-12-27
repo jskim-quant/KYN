@@ -20,6 +20,7 @@ export const allowed = (p: FrontierPoint, eps: number) => !p.hard.length && !p.r
 export const why = (p: FrontierPoint, eps: number): string | null => (p.hard.length ? (REASON[p.hard[0]] ?? '거래 규칙에 맞지 않아요') : p.review.length ? '전문가 확인이 먼저예요' : allowed(p, eps) ? null : '돈이 모자랄 확률이 커요');
 export const REASON: Record<string, string> = {
   TAX_FUNDING_GAP: '세금 낼 현금이 모자라요', LOAN_NOT_REPAID: '빌린 돈을 못 갚아요', INSOLVENT: '팔아도 빚이 남아요', UNFUNDED: '거래할 돈이나 지분이 모자라요', ASSET_LOSS: '운이 나쁘면 자산이 너무 줄어요', NO_BENEFIT: '그대로 둘 때보다 남는 자산이 적어요',
+  TOO_MANY: '챙겨야 할 거래가 8건을 넘어요',
   NO_LOAN: '은행이 그만큼 빌려줄 가능성이 절반도 안 돼요',
   PARTIAL_SALE: '남에게 지분만 파는 거래예요', RECIPIENT: '받을 사람으로 정하지 않았어요', PROTECTED_SALE: '팔지 않기로 한 자산이에요', PROTECTED_TRANSFER: '옮기지 않기로 한 자산이에요', CIRCULAR: '되돌아오는 거래예요', RULE: '거래 규칙에 맞지 않아요', UNSUPPORTED_TAX: '계산할 수 없는 세금이 생겨요',
 };

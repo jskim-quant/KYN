@@ -35,7 +35,8 @@ LEVELS = (1, 5, 25, 50, 75, 95, 99)
 EPS = (.01, .02, .05, .1, .15, .2, .3, .5, 1.0)
 KL = .05                # 분포가 틀릴 수 있는 폭(KL 거리)
 PRESERVE = .9           # 하위 5% 순자산이 지금 구조의 90%보다 낮아지면 제외
-SIMPLER = .005        # 목표값 차이가 이보다 작으면 같다고 본다
+MAX_DEALS = 8           # 실제로 챙길 수 있는 거래 수
+SIMPLER = .01        # 목표값 차이가 이보다 작으면 같다고 본다
 GOALS = {"tax": "절세 극대화", "robust": "위험 대비 세후 자산 극대화", "growth": "기대 자산성장 극대화"}
 # 세금 효과가 해석이나 확인되지 않은 규칙에 달린 거래. 계산은 보여 주되 추천하지 않는다
 UNCLEAR = {"UNEQUAL_ISSUE", "CONTRIBUTION", "UNEQUAL_REDUCTION", "UNFAIR_MERGER", "MERGER", "LOAN_SPLIT", "DE_GIFT_TAX", "NONRESIDENT", "EXCHANGE"}
@@ -51,9 +52,9 @@ class FrontierRequest(BaseModel):
     shortfall: float = Field(.05, ge=0, le=1, description="허용하는 유동성 부족 확률")
 
 
-SIZE = {"quick": dict(start=64, pop=20, gens=3, low=200, mid=1000, keep=14, final=4000),
-        "standard": dict(start=256, pop=40, gens=8, low=400, mid=4000, keep=30, final=20000),
-        "deep": dict(start=512, pop=64, gens=16, low=400, mid=8000, keep=44, final=60000)}
+SIZE = {"quick": dict(start=64, pop=20, gens=3, low=200, mid=1000, keep=14, final=4000, polish=4, brood=6),
+        "standard": dict(start=256, pop=40, gens=8, low=400, mid=4000, keep=30, final=20000, polish=24, brood=7),
+        "deep": dict(start=512, pop=64, gens=16, low=400, mid=8000, keep=44, final=60000, polish=60, brood=12)}
 
 
 # ── 점 하나의 위험 ──────────────────────────────────────────
@@ -397,6 +398,24 @@ class Space:
                        {"dividend_payout": float(np.clip(round(p.dividend_payout + r.normal(0, .25), 2), 0, 1))}][k]
         return self.tidy(p.model_copy(update={"actions": acts, **up}))
 
+    def simplify(self, p: Plan) -> Plan:
+        """같은 사람 사이의 증여 둘을 하나로 합치거나 거래 하나를 뺀다. 거래가 많으면 여러 번 되풀이한다."""
+        r, acts = self.rng, list(p.actions)
+        for _ in range(max(1, deals(p) - MAX_DEALS)):
+            twins = [(i, j) for i, a in enumerate(acts) for j, b in enumerate(acts) if i < j and a.kind == b.kind and a.kind in {"gift_asset", "gift_cash"}
+                     and (a.target, a.asset_id) == (b.target, b.asset_id) and (a.source == b.source or a.kind == "gift_cash")]
+            if twins and r.random() < .6:
+                i, j = twins[int(r.integers(len(twins)))]
+                a, b = acts[i], acts[j]
+                more = {"amount": a.amount + b.amount} if a.kind == "gift_cash" else {"fraction": round(1 - (1 - a.fraction) * (1 - b.fraction), 4)}
+                acts[i] = (a if r.random() < .5 else b).model_copy(update=more)
+                del acts[j]
+            else:
+                free = [i for i, a in enumerate(acts) if a.kind not in {"invest", "sell", "found_corp"}]
+                if free:
+                    del acts[int(r.choice(free))]
+        return self.tidy(p.model_copy(update={"actions": acts}))
+
     def cross(self, a: Plan, b: Plan) -> Plan:
         """거래 묶음 단위로 섞는다. 법인과 매각은 관련 거래를 함께 옮긴다."""
         def parts(p: Plan):
@@ -495,7 +514,8 @@ def choose(points: list[dict], goal: str, eps: float, hold: dict) -> dict | None
 
 
 def deals(p: Plan) -> int:
-    return sum(a.kind != "invest" for a in p.actions)
+    """투자를 뺀 거래 수. 공동소유자가 함께 파는 것은 한 건이다."""
+    return len({(a.kind, a.asset_id) if a.kind == "sell" else i for i, a in enumerate(p.actions) if a.kind != "invest"})
 
 
 class Frontier:
@@ -510,6 +530,7 @@ class Frontier:
         self.points: dict[str, dict] = {}
         self.rejected: dict[str, int] = {}
         self.history: list[dict] = []
+        self.box = None
 
     @staticmethod
     def key(p: Plan) -> str:
@@ -523,7 +544,8 @@ class Frontier:
             if k in self.points:
                 continue
             f = check_plan(self.fam, p)
-            hard = sorted({x.code for x in f if x.level == "reject"})
+            hard = sorted({x.code for x in f if x.level == "reject"}
+                           | ({"TOO_MANY"} if deals(p) > 2 * MAX_DEALS else set()))
             review = sorted({x.message for x in f if x.code in UNCLEAR} | ({"등록면허세나 합병 취득세 규칙의 원문을 아직 확인하지 못했다"} if any(a.kind in PENDING for a in p.actions) else set()))
             pt = {"id": f"P{len(self.points):04d}", "plan": p, "origin": origin, "x": decisions(self.fam, p), "hard": hard, "review": review, "m": None,
                   "advice": sorted({x.message for x in f if x.level == "expert_review"})}
@@ -531,7 +553,8 @@ class Frontier:
             if not hard:
                 fresh.append(pt)
         for pt, r in zip(fresh, self.pool.map([("j_score", pt["plan"], self.z["low"], 1) for pt in fresh])):
-            pt["m"], pt["hard"] = r["m"], r["hard"]
+            # 거래가 많은 계획도 계산은 해 둔다. 추천할 수는 없지만 거래를 합치고 덜어 내는 출발점이 된다
+            pt["m"], pt["hard"] = r["m"], r["hard"] + (["TOO_MANY"] if deals(pt["plan"]) > MAX_DEALS else [])
         return fresh
 
     @staticmethod
@@ -539,17 +562,18 @@ class Frontier:
         m = p["m"]
         return 0.0 if not p["hard"] else 1.0 + len(p["hard"]) + max(m["insolvent"], 0)
 
+    def record(self) -> None:
+        done = [p for p in self.points.values() if p["m"] and not p["hard"]]
+        F = np.array([aims(p["m"]) for p in done])
+        if self.box is None:  # 상자는 처음에 정하고 바꾸지 않는다
+            w = np.ptp(F, 0)
+            self.box = F.min(0) - .4 * w - 1e-9, F.max(0) + 1e-9
+        self.history.append({"round": len(self.history), "evaluated": sum(p["m"] is not None for p in self.points.values()), "feasible": len(done), "volume": volume(F[nondominated(F)], *self.box)})
+
     def evolve(self, pop: list[dict]) -> None:
         z, rng = self.z, self.space.rng
-        lo = hi = None
         for g in range(z["gens"] + 1):
-            done = [p for p in self.points.values() if p["m"] and not p["hard"]]
-            F = np.array([aims(p["m"]) for p in done])
-            if lo is None:
-                lo, hi = F.min(0) - .15 * np.ptp(F, 0) - 1e-9, F.max(0) + 1e-9
-            best = lambda k, s=1: min((p["m"][k] * s for p in done if not p["review"]), default=None)
-            self.history.append({"round": g, "evaluated": sum(p["m"] is not None for p in self.points.values()), "feasible": len(done), "volume": volume(F[nondominated(F)], lo, hi),
-                                 "best_tax": best("tax"), "best_wealth": -best("wealth", -1)})
+            self.record()
             if g == z["gens"]:
                 return
             self.say(f"실행 가능 공간 탐색 {g + 1}/{z['gens']} (후보 {len(self.points)}개)")
@@ -560,6 +584,46 @@ class Frontier:
             duel = lambda: min((pop[int(i)] for i in rng.integers(len(pop), size=2)), key=lambda p: place[id(p)])
             kids = [self.space.mutate(self.space.cross(duel()["plan"], duel()["plan"]) if rng.random() < .5 else duel()["plan"]) for _ in range(z["pop"])]
             pop = pop + self.explore(kids, "탐색")
+
+    def intensify(self, hold: dict) -> None:
+        """목표와 허용 확률마다 가장 나은 점 주위를 집중해서 다시 찾는다. 넓은 탐색만으로는 난수에 따라 답이 흔들린다."""
+        rng, moves = self.space.rng, [[], *self.space.repays, *self.space.atoms]
+        spots = [(g, e) for g in GOALS for e in dict.fromkeys((self.req.shortfall, .2, 1.0))]
+        best, still = {}, 0
+        for k in range(self.z["polish"]):
+            self.say(f"추천 주변을 집중 탐색 {k + 1}/{self.z['polish']} (후보 {len(self.points)}개)")
+            done = [p for p in self.points.values() if p["m"] and not p["hard"]]
+            wide = [p for p in done if not p["review"]]
+            top = {(g, e): p for g, e in spots if (p := choose(done, g, e, hold)) is not None}
+            score = {s: {"tax": -p["m"]["tax"], "robust": p["m"]["worst"], "growth": p["m"]["wealth"]}[s[0]] for s, p in top.items()}
+            still = 0 if any(s not in best or v > best[s] + .001 * abs(best[s]) for s, v in score.items()) else still + 1
+            best = {s: max(v, best.get(s, v)) for s, v in score.items()}
+            if still >= 6:  # 여섯 번 이어서 0.1%도 나아지지 않으면 멈춘다
+                break
+            loose = [{**p, "hard": []} for p in self.points.values() if p["m"] and p["hard"] == ["TOO_MANY"]]
+            free = [choose([*done, *loose], g, e, hold) for g, e in spots]
+            # 한 구조에 갇히지 않게, 파는 자산과 빚 갚기·법인 사용이 다른 구조마다 가장 나은 점도 이어서 키운다
+            kinds: dict = {}
+            for p in [*done, *loose]:
+                a = p["plan"].actions
+                kinds.setdefault((frozenset(x.asset_id for x in a if x.kind == "sell"), any(x.kind == "repay" for x in a), any(x.kind == "found_corp" for x in a), any(x.kind == "related_sale" for x in a)), []).append(p)
+            best_of = [q for ps in kinds.values() if (q := choose(ps, "tax", self.req.shortfall, hold))]
+            leads = {p["id"]: p for p in [*top.values(), *(p for p in free if p), *sorted(best_of, key=lambda p: p["m"]["tax"])[:4]]}
+            kids = []
+            for p in leads.values():
+                near = sorted(wide, key=lambda q: abs(q["m"]["tax"] - p["m"]["tax"]) + abs(q["m"]["wealth"] - p["m"]["wealth"]))[1:12] or [p]
+                for i in range(self.z["brood"]):
+                    if deals(p["plan"]) > MAX_DEALS - 2 and i % 2 == 0:
+                        kids.append(self.space.simplify(p["plan"]))
+                    elif i % 3 == 0:
+                        kids.append(self.space.mutate(p["plan"]))
+                    elif i % 3 == 1:  # 거래 하나를 더해 본다. 여러 해에 걸쳐 차례로 모두 시험한다
+                        kids.append(Space.tidy(p["plan"].model_copy(update={"actions": [*p["plan"].actions, *moves[int(rng.integers(len(moves)))]]})))
+                    else:
+                        kids.append(self.space.cross(p["plan"], near[int(rng.integers(len(near)))]["plan"]))
+            self.explore(kids, "집중 탐색")
+            if k % 4 == 3:
+                self.record()
 
     def shortlist(self, hold: dict) -> list[dict]:
         """허용 확률과 목표마다 앞선 점, 그리고 비지배 점을 골고루."""
@@ -600,6 +664,7 @@ class Frontier:
         plans, old_time = waiting()
         old = self.explore([Space.tidy(p) for p in plans], "기존 탐색")
         self.evolve([base, *simple, *old, *first])
+        self.intensify(base["m"])
         search_time = time() - t0
 
         self.say("거래를 하나씩 빼도 되는지 확인")
@@ -683,7 +748,7 @@ class Frontier:
         A = self.fam.assumptions
         cases = [("기본", {}), ("부동산 상승률 2%p 낮음", {"drift": -.02}), ("부동산 변동성 1.5배", {"vol": 1.5}), ("함께 급락 (t-copula 4)", {"t_dof": 4.0}),
                  ("투자수익률 2%p 낮음", {"portfolio_mu": A.portfolio_mu - .02}), ("금리 변동 2배", {"rate_sigma": min(A.rate_sigma * 2, .1)}), ("사망 위험 2배", {"mortality": "stress"})]
-        res = iter(self.pool.map([("j_model", p["plan"], 1000, n, k) for p in ps for n, k in cases]))
+        res = iter(self.pool.map([("j_model", p["plan"], 600, n, k) for p in ps for n, k in cases]))
         for p in ps:
             p["models"] = [next(res) for _ in cases]
         grid = [(e, r) for r in (0, .01, .02, .03, .04) for e in (-.4, -.3, -.2, -.1, 0)]

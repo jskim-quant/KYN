@@ -134,8 +134,8 @@ export function Space({ r, plan, goal, eps, onPick }: { r: Analysis; plan: PlanR
       <section className={s.section}>
         <h2>어떻게 찾았나요?</h2>
         <p className={s.note}>방법 {f.counts.simulated.toLocaleString()}개를 미래 {f.search.paths.low}가지로 거르고, 남은 {f.counts.checked}개를 {f.search.paths.mid.toLocaleString()}가지로 다시 계산한 뒤, 추천은 새 미래 {f.search.paths.final.toLocaleString()}가지로 확인했어요. {f.search.seconds.total}초 걸렸어요.</p>
-        <Lines years={h.map((x) => x.round)} at={(v) => `${v}세대`} fmt={(v) => pct(v)} label="탐색 세대마다 후보가 덮은 목표 공간의 비율" sets={[{ v: h.map((x) => x.volume), color: SAFE }]} />
-        <p className={s.note}>좋은 방법들이 덮은 범위(hypervolume)예요. {f.search.converged ? '마지막에는 거의 늘지 않아 탐색이 수렴했어요.' : `마지막 세 세대에도 ${pct(f.search.late_gain)} 늘었어요. 더 오래 찾으면 조금 더 나은 답이 나올 수 있어요.`} 결과는 {f.search.label}예요. 가장 좋은 답과의 차이는 증명하지 못했어요.</p>
+        <Lines years={h.map((x) => x.round)} at={(v) => `${v}단계`} fmt={(v) => pct(v)} label="탐색 단계마다 후보가 덮은 목표 공간의 비율" sets={[{ v: h.map((x) => x.volume), color: SAFE }]} />
+        <p className={s.note}>좋은 방법들이 덮은 범위(hypervolume)예요. {f.search.converged ? '마지막에는 거의 늘지 않아 탐색이 수렴했어요.' : `마지막 세 단계에도 ${pct(f.search.late_gain)} 늘었어요. 더 오래 찾으면 조금 더 나은 답이 나올 수 있어요.`} 결과는 {f.search.label}예요. 가장 좋은 답과의 차이는 증명하지 못했어요.</p>
         <h3 style={{ marginTop: 24 }}>빠진 이유</h3>
         <Table scroll={s.scroll} table={`${s.table} ${s.tight}`} stack={false}><thead><tr><th>이유</th><th>방법 수</th></tr></thead><tbody>{drop.map(([c, n]) => <tr key={c}><td>{REASON[c] ?? '거래 규칙에 맞지 않아요'}</td><td>{n}</td></tr>)}</tbody></Table>
         <p className={s.note}>한 방법이 여러 이유로 빠질 수 있어요.{f.counts.review > 0 && ` 세법 해석이 분명하지 않은 ${f.counts.review}개는 계산만 하고 추천에서 뺐어요.`}</p>

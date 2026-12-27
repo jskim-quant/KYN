@@ -27,7 +27,7 @@ export function Running() {
   return (
     <div className={s.hero} role="status">
       <h1 data-text>줄일 방법을 찾고 있어요</h1>
-      <p className={s.lead}>{p.stage} 중이에요. 보통 1~2분 걸려요. 다른 화면을 봐도 계속 계산해요.</p>
+      <p className={s.lead}>{p.stage} 중이에요. 보통 2~3분 걸려요. 다른 화면을 봐도 계속 계산해요.</p>
       <div className={`${s.meter} ${s.busy}`} aria-hidden="true"><i /></div>
       <p className={s.note} aria-hidden="true">{sec}초째</p>
     </div>);

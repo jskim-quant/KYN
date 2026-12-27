@@ -157,6 +157,14 @@ def test_space_makes_valid_varied_plans_and_never_uses_sold_assets():
     assert sum(not any(x.level == "reject" for x in check_plan(f, p)) for p in grown) > 60
 
 
+def test_simplify_merges_gifts_down_to_the_limit():
+    sp = Space(family(Credit()), 4)
+    g = lambda y: Action(kind="gift_asset", year=y, source="GF", target="P1", asset_id="LAND", fraction=.1, donor_pays_tax=True)
+    p = Plan(id="a", name="a", actions=[g(y) for y in range(12)])
+    q = sp.simplify(p)
+    assert frontier.deals(q) <= frontier.MAX_DEALS and max(a.fraction for a in q.actions) >= .19
+
+
 # ── 스트레스 ────────────────────────────────────────────────
 
 def test_shocks_move_only_what_they_name(world):
@@ -205,6 +213,7 @@ def test_recommendations_obey_every_constraint(result):
         for i in filter(None, row.values()):
             p = pts[i]
             assert not p["hard"] and not p["review"] and p["checked"]
+            assert frontier.deals(Plan.model_validate(p["plan"])) <= frontier.MAX_DEALS
             assert float(eps) >= 1 or p["m"]["short_hi"] <= float(eps)
             assert p["m"]["wealth_gain"] >= -1e6 and "holdout" in p
 

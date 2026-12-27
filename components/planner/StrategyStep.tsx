@@ -188,7 +188,7 @@ function Rules() {
         <label className={s.field}>앞으로의 세법
           <select value={p.opt.law_mode} onChange={(e) => p.setOpt({ ...p.opt, law_mode: e.target.value as 'current' | 'promulgated' })}><option value="promulgated">공포된 개정 반영</option><option value="current">지금 세법 유지</option></select></label>
         <label className={s.field}>계산 정밀도
-          <select value={p.opt.depth} onChange={(e) => p.setOpt({ ...p.opt, depth: e.target.value as 'quick' | 'standard' })}><option value="standard">표준 (1~2분)</option><option value="quick">빠르게</option></select></label>
+          <select value={p.opt.depth} onChange={(e) => p.setOpt({ ...p.opt, depth: e.target.value as 'quick' | 'standard' })}><option value="standard">표준 (2~3분)</option><option value="quick">빠르게</option></select></label>
         <details className={s.more}><summary>다른 가정</summary><div className={s.grid}>
           <Num label="할인율 (%)" value={f.assumptions.discount_rate} scale={0.01} step={0.5} onChange={(v) => ass({ discount_rate: v ?? 0 })} />
           <label className={s.field}>사망 시점<select value={String(f.assumptions.mortality ?? 'life_table')} onChange={(e) => ass({ mortality: e.target.value })}><option value="life_table">생명표대로</option><option value="stress">평균보다 이르게</option></select></label>
