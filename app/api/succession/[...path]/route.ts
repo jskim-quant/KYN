@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 const BACKEND = process.env.KYN_BACKEND_URL ?? 'http://localhost:8000';
 const ALLOWED = [
   /^GET (info|rules|demo|law-status|market-data|regions)$/,
-  /^POST (ask|analyze|precision|calibrate|region|snapshot|stopping|corporate|balance-sheet)$/,
+  /^POST (law-check|ask|analyze|precision|calibrate|region|snapshot|stopping|corporate|balance-sheet)$/,
   /^(GET|DELETE) jobs\/[\w-]{20,64}$/,
   /^GET jobs\/[\w-]{20,64}\/report\.pdf$/,
 ];

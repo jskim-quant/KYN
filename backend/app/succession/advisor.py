@@ -122,18 +122,30 @@ def corpus(as_of: date, stamp: float) -> Index:
     for r in rb.rules:
         docs.append({"kind": "rule", "rule": r, "title": f"{r.law_name} {r.article_number}",
                      "search": " ".join([TOPIC.get(r.rule_id, "")] * 2 + [r.law_name, r.article_number, r.note])})
-    for law in law_connector.LAWS:  # 공식 API로 받아 둔 원문이 있으면 조문 단위로 넣는다
-        files = law_connector._stored(law_connector.SNAPSHOTS, law)
-        if files:
-            s = json.loads(files[-1].read_text(encoding="utf-8"))
-            for no, a in s["articles"].items():
-                docs.append({"kind": "article", "law": law, "no": no, "title": f"{law} {no}({a['title']})", "text": a["text"], "source": s["source"], "effective": s["effective"], "search": f"{a['title']} {a['title']} {a['text']}"})
+    for x in statutes(as_of).values():
+        docs.append({"kind": "article", "law": x["law"], "no": x["no"], "x": x, "title": f"{x['law']} {law_connector.label(x['no'])}({x['title']})", "search": f"{x['title']} {x['title']} {x['text']}"})
     return Index(docs)
 
 
 def index(as_of: date) -> Index:
-    p = law_connector.SNAPSHOTS / "report.json"
-    return corpus(as_of, p.stat().st_mtime if p.exists() else 0.0)
+    return corpus(as_of, law_connector.stamp())
+
+
+def statutes(on: date) -> dict[tuple[str, str], dict]:
+    """on에 시행되는 조문 원문. 첫 버전보다 앞선 날짜면 그 조는 뺀다."""
+    out, day = {}, on.strftime("%Y%m%d")
+    for a in (law_connector.stored() or {}).get("articles", []):
+        k = (a["law"], a["no"])
+        if a["from"] <= day and (k not in out or out[k]["from"] <= a["from"]):
+            out[k] = a
+    return {k: a for k, a in out.items() if a["text"]}
+
+
+def quote(a: dict) -> dict:
+    """원문 인용. 글자를 바꾸지 않는다."""
+    d = a["from"]
+    return {"rule_id": None, "law": a["law"], "article": f"{law_connector.label(a['no'])}({a['title']})", "effective_from": f"{d[:4]}-{d[4:6]}-{d[6:]}", "effective_to": None, "status": "original", "checked": "법제처 원문",
+            "source_url": "https://www.law.go.kr/법령/" + a["law"].replace(" ", "") + "/" + law_connector.label(a["no"]), "note": a["text"], "values": ""}
 
 
 # ── 답 ──────────────────────────────────────────────────────
@@ -284,7 +296,7 @@ def _lookup(q: str, rb: RuleBook, on: date) -> dict:
     # 세금 이름을 말했으면 그 세금의 규칙을 앞세운다
     said = [t for w, t in (("증여", "gift"), ("상속", "inherit"), ("양도", "cgt"), ("취득", "acqui"), ("법인", "corp")) if w in q]
     fits = lambda d: 1.6 if d["kind"] == "rule" and any(t in d["rule"].tax_type for t in said) else 1.0
-    hits = index(date.today()).search(q, weight=fits if len(said) == 1 else lambda d: 1.0)
+    hits = index(on).search(q, weight=fits if len(said) == 1 else lambda d: 1.0)
     rules, seen = [], set()
     for _, d in hits:
         if d["kind"] == "rule" and d["rule"].rule_id not in seen:
@@ -293,23 +305,26 @@ def _lookup(q: str, rb: RuleBook, on: date) -> dict:
                 rules.append(rb.rule(d["rule"].rule_id, on))
             except LookupError:
                 rules.append(d["rule"])
-    arts = [d for _, d in hits if d["kind"] == "article"][:3]
-    texts = [{"law": d["law"], "article": d["title"].removeprefix(d["law"] + " "), "effective_from": d["effective"], "effective_to": None, "status": "text_checked", "checked": "공식 API 원문", "source_url": None, "note": d["text"][:600], "values": "", "rule_id": None} for d in arts]
+    law = statutes(on)
+    arts = [d["x"] for _, d in hits if d["kind"] == "article"][:2]
+    if rules:  # 규칙을 찾았으면 그 규칙이 가리키는 조문을 먼저 보인다
+        arts = [law[k] for k in sorted(law_connector.refs(rules[0]), key=lambda k: (k[0], [int(n) for n in k[1].split("의")])) if k in law][:4] or arts
+    texts = [quote(a) for a in arts]
     if not rules and not arts:
         return reply("need_law", "가지고 있는 규칙과 법령에서 근거를 찾지 못해 답하지 않을게요.", ask=["세금 이름이나 거래(증여, 매매, 상속)를 넣어 다시 물어봐 주세요."], basis=["국가법령정보센터(law.go.kr)에서 직접 확인할 수 있어요."])
     top = rules[0] if rules else None
     later = [r for r in rb.rules if top and r.rule_id == top.rule_id and r.effective_from > on]
     note = lambda r: r.note if r.note.endswith((".", "요")) or not r.note else r.note + "."
-    status = "answered" if arts or (top and top.validation_status in {"text_checked", "official_verified"}) else "need_law" if top and top.validation_status == "pending_review" else "answered"
-    text = f"{on.year}년 {top.law_name} {top.article_number} 기준이에요." if top else f"관련 조문: {arts[0]['title']}"
+    status = "answered" if (arts and not top) or (top and top.validation_status in {"text_checked", "official_verified"}) else "need_law" if top and top.validation_status == "pending_review" else "answered"
+    text = f"{on.year}년 {top.law_name} {top.article_number} 기준이에요." if top else f"관련 조문은 {arts[0]['law']} {law_connector.label(arts[0]['no'])}({arts[0]['title']})이에요. 근거에서 원문을 볼 수 있어요."
     rows = [{"name": PARAM[k], "value": _describe({k: v}).removeprefix(PARAM[k] + " ")} for k, v in top.parameters.items() if k in PARAM and v is not None] if top else []
     basis = [note(top)] if top and top.note else []
     basis += [f"{r.effective_from.isoformat()}부터 이렇게 바뀌어요: {_describe({k: v for k, v in r.parameters.items() if top.parameters.get(k) != v})}." for r in later]
-    if top and top.validation_status != "text_checked":
-        basis.append("법령 원문과 직접 맞춰 보지 못한 규칙이에요. 쓰기 전에 원문을 확인해 주세요.")
+    if top and top.validation_status in {"secondary_checked", "pending_review"}:
+        basis.append("이 규칙의 숫자는 법령 원문과 아직 맞춰 보지 못했어요. 쓰기 전에 원문을 확인해 주세요.")
     if not arts:
-        basis.append("조문 전체는 갖고 있지 않아요. 법령 API를 연결하면 원문까지 찾아 드려요.")
-    return reply(status, text, rows=rows, evidence=[*map(cite, rules[:3]), *texts], basis=basis)
+        basis.append("이 조문의 원문은 아직 받지 못했어요. 설정에서 ‘지금 확인’을 눌러 주세요.")
+    return reply(status, text, rows=rows, evidence=[*map(cite, rules[:1 if texts else 3]), *texts], basis=basis)
 
 
 # ── 말 다듬기 (선택) ────────────────────────────────────────

@@ -20,10 +20,8 @@ const post = <T>(path: string, body: unknown) =>
   call<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getDemo = (which: string) => call<Family>(which === 'corporate' ? 'demo?kind=corporate' : `demo?growth=${which}`);
-export interface LawStatus {
-  configured: boolean;
-  report: { checked_at: string; laws: { law: string; effective: string; rules: string[]; upcoming: { effective: string; rules: string[] }[] }[] } | null;
-}
+export interface LawStatus { running: boolean; error: string | null; checked_at: string | null; laws: number; articles: number; changes: { law: string; article: string; effective: string; number: string | null; rules: string[] }[] }
+export const checkLaw = () => post<{ started: boolean }>('law-check', {});
 export const getLawStatus = () => call<LawStatus>('law-status');
 export const getSnapshot = (family: Family) => post<Snapshot>('snapshot', family);
 export const getRules = () => call<RuleRow[]>('rules');

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import type { Analysis, CorpResult, PlanRow, SplitResult, StoppingResult, Transaction } from '@/lib/succession/types';
-import { getLawStatus, runCorporate, runStopping, type LawStatus } from '@/lib/succession/api';
+import { checkLaw, getLawStatus, runCorporate, runStopping, type LawStatus } from '@/lib/succession/api';
 import { EOK, eok, KIND_LABEL, pct, RULE_STATUS, signed, TAX_LABEL } from '@/lib/succession/format';
 import { atDeath, plainCase, planName, soft, won } from '@/lib/succession/tone';
 import { FanCompare, Ownership, TradeOff, TransactionGraph, type GraphEdge } from './charts';
@@ -349,17 +349,29 @@ export function Corporate() {
   );
 }
 
+/** 법제처 원문과 규칙이 그대로 맞는지 */
 export function LawApi() {
   const [x, setX] = useState<LawStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState('');
   useEffect(() => { getLawStatus().then(setX).catch(() => setX(null)); }, []);
+  async function again() {
+    setBusy(true); setFail('');
+    try {
+      await checkLaw();
+      for (;;) { await new Promise((r) => setTimeout(r, 1500)); const s = await getLawStatus(); setX(s); if (!s.running) break; }
+    } catch (e) { setFail(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
   if (!x) return null;
-  const hits = (x.report?.laws ?? []).flatMap((l) => [{ law: l.law, effective: l.effective, rules: l.rules }, ...l.upcoming.map((u) => ({ law: l.law, ...u }))]).filter((q) => q.rules.length);
+  const day = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
   return (
-    <div className={hits.length ? s.caution : s.note} style={{ marginTop: 12 }}>
-      {!x.configured ? '국가법령정보 API 인증값이 없어 법령 변경을 자동으로 확인하지 않아요.'
-        : !x.report ? '국가법령정보 API 인증값은 있지만 아직 수집하지 않았어요.'
-          : `국가법령정보 API로 ${x.report.checked_at.slice(0, 10)}에 ${x.report.laws.length}개 법령을 확인했어요.${hits.length ? ' 아래 조문이 바뀌어 규칙을 다시 봐야 해요.' : ' 규칙에 영향을 주는 변경은 없었어요.'}`}
-      {hits.length > 0 && <ul className={s.list}>{hits.map((h) => <li key={h.law + h.effective}>{h.law} (시행 {h.effective}): {h.rules.join(', ')}</li>)}</ul>}
+    <div className={x.changes.length ? s.caution : undefined} style={{ marginTop: 12 }}>
+      <p style={{ margin: 0 }}>{busy || x.running ? '법제처에서 조문을 받고 있어요. 처음에는 몇 분 걸려요.'
+        : !x.checked_at ? '법제처 원문을 아직 받지 않았어요.'
+          : <>법제처 원문을 {new Date(x.checked_at).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })}에 확인했어요. 법령 {x.laws}개, 조문 {x.articles}개예요. {x.changes.length ? '규칙을 맞춰 본 뒤 달라진 조문이 있어요.' : '규칙을 맞춰 본 원문과 같아요.'}</>}</p>
+      {x.changes.length > 0 && <ul className={s.list}>{x.changes.map((c) => <li key={c.law + c.article + c.effective}>{c.law} {c.article}, {day(c.effective)} 시행{c.number && ` (제${c.number}호)`}</li>)}</ul>}
+      {(fail || x.error) && !busy && <p className={s.note} role="alert">{soft(fail || x.error!)}</p>}
+      <button type="button" className={`${s.plain} ${s.small}`} style={{ marginTop: 10 }} disabled={busy || x.running} onClick={again}>지금 확인</button>
     </div>
   );
 }

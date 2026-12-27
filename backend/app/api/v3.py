@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import threading
 from datetime import date
 from functools import lru_cache
 
@@ -59,8 +60,16 @@ def rules():
 
 @router.get("/law-status")
 def law_status():
-    """법령 API 설정 여부와 마지막 수집 결과. 인증값은 내보내지 않는다."""
+    """법제처 원문을 마지막으로 받은 때와, 규칙을 맞춰 본 뒤 달라진 조문."""
     return law_connector.status()
+
+
+@router.post("/law-check", status_code=202)
+def law_check():
+    """법제처에서 근거 조문을 다시 받는다. 이미 받고 있으면 그대로 둔다."""
+    if not law_connector.status()["running"]:
+        threading.Thread(target=law_connector.update, daemon=True).start()
+    return {"started": True}
 
 
 @router.get("/demo")

@@ -39,7 +39,7 @@ export default function Ask({ plan }: { plan?: string }) {
             {x.a.ask.length > 0 && <ul className={s.list}>{x.a.ask.map((c) => <li key={c}>{soft(c)}</li>)}</ul>}
             {x.a.rows.length > 0 && <dl className={s.lines}>{x.a.rows.map((r, j) => <div key={j}><dt>{r.name}</dt><dd>{r.value}</dd></div>)}</dl>}
             {x.a.basis.length > 0 && <ul className={s.list}>{x.a.basis.map((c) => <li key={c}>{soft(c)}</li>)}</ul>}
-            {x.a.evidence.length > 0 && <details className={s.more}><summary>근거 {x.a.evidence.length}개</summary><ul className={s.list}>{x.a.evidence.map((e, j) => <li key={j}><b>{e.law} {e.article}</b>, {e.effective_from}부터, {e.checked}{e.source_url && <> <a href={e.source_url} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>출처</a></>}{e.note && <div className={s.note}>{soft(e.note)}</div>}</li>)}</ul></details>}
+            {x.a.evidence.length > 0 && <details className={s.more}><summary>근거 {x.a.evidence.length}개</summary><ul className={s.list}>{x.a.evidence.map((e, j) => <li key={j}><b>{e.law} {e.article}</b>, {e.effective_from}부터, {e.checked}{e.source_url && <> <a href={e.source_url} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>출처</a></>}{e.note && (e.rule_id ? <div className={s.note}>{soft(e.note)}</div> : <blockquote className={s.law}>{e.note}</blockquote>)}</li>)}</ul></details>}
           </div>}
         </div>))}</div>
       <div className={s.chips} style={{ marginTop: 16 }}>{tips.map((t) => <button key={t} type="button" className={s.chip} disabled={busy} onClick={() => send(t)}>{t}</button>)}</div>

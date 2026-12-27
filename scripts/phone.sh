@@ -80,6 +80,9 @@ for _ in $(seq 40); do
   sleep 0.5
 done
 
+# 하루에 한 번 법제처에서 근거 조문을 다시 받는다. 법령 이름과 조 번호만 보낸다. 안 되면 지난번 것을 쓴다
+(cd backend && "$VENV/bin/python" -m app.succession.law_connector auto) &
+
 IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | cut -d' ' -f1 || true)"
 if [ -z "$IP" ]; then echo "와이파이 주소를 찾지 못했어요. 와이파이를 켜고 다시 실행해 주세요."; exit 1; fi
 "$VENV/bin/python" scripts/qr.py "http://$IP:$PORT"

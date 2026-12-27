@@ -1,92 +1,108 @@
-"""법령 API 연결기. 성공 응답은 공식 활용가이드의 응답 항목으로 만든 합성 XML이고, 실패 응답은 실제로 받은 문구다."""
+"""법제처 공식 서버 연결. 응답 모양은 2026-12-28에 실제로 받은 것을 줄인 것이다."""
 import json
-import urllib.parse
 from datetime import date
 
 import pytest
 
+from app.succession import advisor
 from app.succession import law_connector as lc
 from app.succession.rulebook import RuleBook
 
-LAW, ON = "상속세 및 증여세법", date(2026, 12, 27)
+LAW, ON = "상속세 및 증여세법", date(2026, 12, 28)
 RULES = RuleBook(ON).rules
-FAIL = ("<Response><result>사용자 정보 검증에 실패하였습니다.</result><msg>OPEN API 호출 시 사용자 검증을 위하여 "
-        "정확한 서버장비의 IP주소 및 도메인주소를 등록해 주세요.</msg></Response>").encode()
+NOW = {"시행일자": "20260102", "공포일자": "20251001", "공포번호": "21065", "mst": "276123"}
+NEXT = {"시행일자": "20270101", "공포일자": "20261222", "공포번호": "22150", "mst": "292827"}
 
 
-def server(texts, rows=(("111", "20260102"), ("222", "20270101"))):
-    """texts[MST] = {(조, 가지): 내용}"""
+def server(texts, later=(NEXT,), name=None):
+    """texts[(조, 시행일)] = 본문. 그날 이전의 가장 최근 문구를 준다."""
     calls = []
 
-    def get(url):
-        u = urllib.parse.urlparse(url)
-        q = dict(urllib.parse.parse_qsl(u.query))
-        calls.append((u.path.rsplit("/", 1)[1], q))
-        if u.path.endswith("lawSearch.do"):
-            body = "".join(f"<law id='{i}'><법령일련번호>{m}</법령일련번호><법령명한글>{n}</법령명한글><시행일자>{d}</시행일자>"
-                           f"<공포일자>20251001</공포일자><공포번호>1</공포번호></law>"
-                           for i, (m, d, n) in enumerate([(m, d, LAW) for m, d in rows] + [("999", "20990101", LAW + " 시행령")]))
-            return f"<LawSearch>{body}</LawSearch>".encode()
-        arts = "".join(f"<조문단위><조문번호>{a}</조문번호><조문가지번호>{b}</조문가지번호><조문여부>조문</조문여부><조문제목>t</조문제목>"
-                       f"<조문내용>{t}</조문내용></조문단위>" for (a, b), t in texts[q["MST"]].items())
-        head = "<조문단위><조문번호>26</조문번호><조문여부>전문</조문여부><조문내용>제3장</조문내용></조문단위>"
-        return f"<법령><조문>{head}{arts}</조문></법령>".encode()
+    def get(body):
+        q = json.loads(body)["params"]
+        a = q["arguments"]
+        calls.append((q["name"], a))
+        if q["name"] == "get_law_info":
+            out = {"안내": "x", "법령명": name or a["law_name"], "현행_시행본": NOW, "시행예정": list(later)}
+        else:
+            have = sorted((d, t) for (n, d), t in texts.items() if n == a["no"] and d <= a["date"])
+            v = max((x for x in (NOW, *later) if x["시행일자"] <= a["date"]), key=lambda x: x["시행일자"])
+            out = {"적용버전": v, "조문_원문": {"조문": lc.label(a["no"]), "제목": "제목", "본문": f"{lc.label(a['no'])}(제목)", "항": [{"항번호": "①", "내용": f"① {have[-1][1]}", "호": [{"호번호": "1.", "내용": "1. 호"}]}]}} if have else {"결과": "없음", "적용버전": v}
+        return json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}]}}, ensure_ascii=False).encode()
     get.calls = calls
     return get
 
 
-def test_search_then_body_by_mst(tmp_path):
-    get = server({"111": {(26, ""): "가"}, "222": {(26, ""): "가", (39, "2"): "나"}})
-    d = lc.update(LAW, tmp_path, ON, RULES, get=get, key="K")
-    assert d["first"] and d["effective"] == "20260102"
-    assert get.calls[0][0] == "lawSearch.do" and get.calls[0][1]["nw"] == "2,3"
-    assert get.calls[1][1]["MST"] == "111" and get.calls[1][1]["efYd"] == "20260102"
-    up = d["upcoming"][0]
-    assert up["effective"] == "20270101" and up["added"] == ["제39조의2"]
-    assert up["rules"] == ["capital_reduction"]  # 시행 예정 조문이 어느 규칙을 건드리는지 알려 준다
+class R:
+    def __init__(self, i, law, art):
+        self.rule_id, self.law_name, self.article_number = i, law, art
 
 
-def test_change_detection_points_to_rules(tmp_path):
-    one = (("111", "20260102"),)
-    run = lambda t: lc.update(LAW, tmp_path, ON, RULES, get=server({"111": {(26, ""): t, (53, ""): "x"}}, one), key="K")
-    run("가")
-    assert run("가")["changed"] == [] and len(list(tmp_path.glob("*.json"))) == 1
-    d = run("나")
-    assert d["changed"] == ["제26조"] and "inh_gift_brackets" in d["rules"] and "gift_deduction" not in d["rules"]
+def test_references_are_read_from_every_rule():
+    got = {r.rule_id: lc.refs(r) for r in RULES}
+    assert all(got.values())
+    assert (LAW + " 시행령", "29의2") in got["capital_reduction"] and (LAW, "39의2") in got["capital_reduction"]
+    assert got["filing_deadlines"] == {(LAW, "67"), (LAW, "68"), ("소득세법", "105"), ("지방세법", "20")}
+    assert got["share_transfer"] == {("소득세법", "104"), ("증권거래세법", "8")}
+    assert got["merger"] == {("법인세법", x) for x in ("44", "44의2", "44의3")}
+    assert (LAW, "21") in got["inheritance_deduction"] and all(law != "상증세법" for v in got.values() for law, _ in v)
 
 
-def test_article_ranges_are_matched():
-    assert "inheritance_deduction" in lc.rules_using(LAW, ["제22조"], RULES)
-    assert "merger" in lc.rules_using("법인세법", ["제44조의3"], RULES)
-    assert "intercorporate_dividend" not in lc.rules_using("소득세법", ["제18조의2"], RULES)
+def test_current_and_promulgated_text_are_stored_once_per_change(monkeypatch):
+    monkeypatch.setattr(lc, "EXTRA", {})
+    get = server({("26", "20260102"): "가", ("53", "20260102"): "나", ("53", "20270101"): "다", ("99", "20270101"): "새 조"})
+    x = lc.collect([R("a", LAW, "제26조, 제53조"), R("b", LAW, "제99조")], ON, pause=0, get=get)
+    assert [(a["no"], a["from"]) for a in x["articles"]] == [("26", "20260102"), ("53", "20260102"), ("53", "20270101"), ("99", "20270101")]
+    assert x["articles"][0]["text"] == "제26조(제목)\n① 가\n1. 호"
+    assert {k for _, a in get.calls for k in a} == {"law_name", "date", "no"}  # 법령 이름, 날짜, 조 번호 말고는 보내지 않는다
 
 
-def test_real_failure_response_is_explained(capsys):
-    assert lc.main(["check"], get=lambda u: FAIL, key="MY-SECRET") == 1
-    out = capsys.readouterr().out
-    assert "공인 IP" in out and "MY-SECRET" not in out
+def test_only_changed_articles_point_to_their_rules(monkeypatch):
+    monkeypatch.setattr(lc, "EXTRA", {})
+    rules = [R("a", LAW, "제26조"), R("b", LAW, "제53조")]
+    base = lc.collect(rules, ON, pause=0, get=server({("26", "20260102"): "가", ("53", "20260102"): "나", ("53", "20270101"): "다"}))
+    assert lc.drift(base, base, rules) == []
+    later = lc.collect(rules, date(2027, 2, 1), pause=0, get=server({("26", "20260102"): "가", ("53", "20260102"): "나", ("53", "20270101"): "다"}))
+    assert lc.drift(base, later, rules) == []  # 예정된 개정이 시행된 것은 이미 맞춰 본 문구다
+    new = lc.collect(rules, ON, pause=0, get=server({("26", "20260102"): "가", ("26", "20270101"): "바뀜", ("53", "20260102"): "나"}))
+    assert [(d["article"], d["effective"], d["rules"]) for d in lc.drift(base, new, rules)] == [("제26조", "20270101", ["a"])]
 
 
-def test_non_xml_and_missing_law_are_reported():
-    with pytest.raises(lc.LawApiError, match="XML이 아닌"):
-        lc.versions(LAW, get=lambda u: b"<!doctype html><html><body>x<br></body></html>", key="K")
+def test_unchanged_law_is_not_downloaded_again(monkeypatch):
+    monkeypatch.setattr(lc, "EXTRA", {})
+    rules, texts = [R("a", LAW, "제26조")], {("26", "20260102"): "가"}
+    old = lc.collect(rules, ON, pause=0, get=server(texts))
+    get = server(texts)
+    assert lc.collect(rules, ON, pause=0, old=old, get=get)["articles"] == old["articles"] and len(get.calls) == 1
+
+
+@pytest.mark.parametrize("raw,msg", [(b"<html>", "형식"), (b'{"error":{"message":"no"}}', "이해하지"), (b'{"result":{"content":[]}}', "형식"),
+                                     (json.dumps({"result": {"content": [{"text": '{"결과":"확인 불가"}'}]}}).encode(), "지금은")])
+def test_bad_answers_are_not_stored_as_law(raw, msg):
+    with pytest.raises(lc.LawApiError, match=msg):
+        lc.versions(LAW, get=lambda b: raw)
+
+
+def test_another_law_with_a_similar_name_is_refused():
     with pytest.raises(lc.LawApiError, match="같은 이름"):
-        lc.versions("없는법", get=server({}), key="K")
+        lc.versions("민법", get=server({}, name="난민법"))
 
 
-def test_missing_key(monkeypatch, tmp_path):
-    monkeypatch.delenv("LAW_GO_KR_OC", raising=False)
-    monkeypatch.setattr(lc, "ENV_FILE", tmp_path / ".env")
-    with pytest.raises(lc.MissingKey):
-        lc.versions(LAW)
-    (tmp_path / ".env").write_text("OTHER=1\nLAW_GO_KR_OC=abc  # 메모\n")
-    assert lc.api_key() == "abc"
+def test_failure_keeps_the_last_good_copy(monkeypatch, tmp_path):
+    monkeypatch.setattr(lc, "FRESH", tmp_path / "s" / "law_text.json")
+    monkeypatch.setattr(lc, "BASE", tmp_path / "none.json")
+    monkeypatch.setattr(lc, "EXTRA", {})
+    monkeypatch.setattr(lc, "_rules", lambda: [R("a", LAW, "제26조")])
+    good = lc.update(pause=0, get=server({("26", "20260102"): "가"}))
+    assert good["articles"] == 1 and not good["error"]
+    bad = lc.update(pause=0, get=lambda b: b"x")
+    assert bad["error"] and bad["articles"] == 1 and not bad["running"]
 
 
-def test_key_is_never_stored(tmp_path, monkeypatch):
-    monkeypatch.setattr(lc, "SNAPSHOTS", tmp_path)
-    monkeypatch.setattr(lc, "LAWS", [LAW])
-    assert lc.main(["update"], get=server({"111": {(26, ""): "가"}, "222": {(26, ""): "나"}}), key="MY-SECRET", folder=tmp_path, on=ON) == 0
-    files = list(tmp_path.glob("*.json"))
-    assert len(files) == 2 and all("MY-SECRET" not in f.read_text(encoding="utf-8") for f in files)
-    assert lc.status(tmp_path)["report"]["laws"][0]["upcoming"][0]["rules"]
+def test_answers_quote_the_text_in_force_on_that_day(monkeypatch):
+    rows = [{"law": LAW, "no": "53", "title": "증여재산 공제", "from": d, "number": "1", "text": t, "hash": t} for d, t in (("20260102", "옛 문구"), ("20280101", "새 문구"))]
+    monkeypatch.setattr(lc, "stored", lambda: {"articles": rows, "laws": [], "checked_at": ""})
+    monkeypatch.setattr(lc, "stamp", lambda: -1.0)
+    say = lambda on: next(e["note"] for e in advisor.answer(advisor.Ask(question="증여 공제 한도", on=on))["evidence"] if e["rule_id"] is None)
+    assert say(date(2027, 6, 1)) == "옛 문구" and say(date(2028, 6, 1)) == "새 문구"
+    advisor.corpus.cache_clear()
