@@ -1,12 +1,10 @@
 import Link from 'next/link';
-import { Noto_Serif_KR, Noto_Sans_KR } from 'next/font/google';
 
-const serif = Noto_Serif_KR({ subsets: ['latin'], weight: ['300','400','500','600'] });
-const sans  = Noto_Sans_KR ({ subsets: ['latin'], weight: ['300','400','500','700'] });
+const serif = { fontFamily: 'var(--font-kyn-serif)' }, sans = { fontFamily: 'var(--font-kyn-sans)' };
 
 export default function HomePage() {
   return (
-    <div className={`lp ${sans.className}`}>
+    <div className="lp" style={sans}>
 
       {/* Nav */}
       <nav className="lp-nav">
@@ -26,7 +24,7 @@ export default function HomePage() {
         <section className="lp-left">
           <div className="hero">
             <span className="hero-eyebrow">가족 자산 이전 설계 엔진</span>
-            <h1 className={`lp-h1 ${serif.className}`}>
+            <h1 className="lp-h1" style={serif}>
               부의 이전
               <span className="hero-line2">설계하는 가족</span>
             </h1>
@@ -52,7 +50,7 @@ export default function HomePage() {
                 { n: '03', q: '가정이 틀려도 유리한가', p: '부동산 가격, 투자수익률, 사망 시점이 달라질 때도 그대로 두는 것보다 나은지 확인해요.' },
               ].map(item => (
                 <div key={item.n} className="qitem">
-                  <span className={`qn ${serif.className}`}>{item.n}</span>
+                  <span className="qn" style={serif}>{item.n}</span>
                   <div>
                     <h4>{item.q}</h4>
                     <p>{item.p}</p>

@@ -20,6 +20,7 @@ PHASE 6
 
 PHASE 7
 - 계산 대기열을 메모리와 Redis 두 가지로 분리. 계산 멈추기. Redis에는 암호화한 값만 넣고 한 시간 뒤 지운다
+- 글꼴을 직접 실어 빌드할 때 Google에 접속하지 않는다(새 환경에서 빌드가 실패하던 문제)
 - Dockerfile, docker-compose, GitHub Actions, 기술 결정 기록(`docs/adr`)
 
 ## 3.3.0-beta.1 (2026-12-27)

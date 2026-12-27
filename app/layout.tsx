@@ -1,19 +1,11 @@
 import type { Metadata, Viewport } from 'next';
-import { Noto_Sans_KR, Noto_Serif_KR } from 'next/font/google';
+import '@fontsource-variable/noto-sans-kr';
+import '@fontsource-variable/noto-serif-kr';
 import './globals.css';
 import ServiceWorker from './ServiceWorker';
 
-const sans = Noto_Sans_KR({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '700'],
-  variable: '--font-kyn-sans',
-});
-
-const serif = Noto_Serif_KR({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600'],
-  variable: '--font-kyn-serif',
-});
+// 글꼴은 직접 싣는다. 빌드할 때도 볼 때도 Google에 접속하지 않는다
+const fonts = { '--font-kyn-sans': "'Noto Sans KR Variable'", '--font-kyn-serif': "'Noto Serif KR Variable'" } as React.CSSProperties;
 
 export const metadata: Metadata = {
   title: 'KYN — 부의 이전, 설계하는 가족',
@@ -34,7 +26,7 @@ export const viewport: Viewport = { themeColor: '#1C1D1F', width: 'device-width'
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">
-      <body className={`${sans.variable} ${serif.variable}`}>{children}<ServiceWorker /></body>
+      <body style={fonts}>{children}<ServiceWorker /></body>
     </html>
   );
 }
