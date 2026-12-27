@@ -46,11 +46,11 @@ def test_generation_skip_minor_over_threshold_uses_40pct_surcharge():
         gift_amount=25.0, relation="손자녀", recipient_is_adult=False,
         is_generation_skip=True, as_of=AS_OF,
     ))
-    # merged_base = 25 - 0.2 = 24.8 → bracket4: 24.8*0.40 - 2.40 = 7.52
-    assert result.tax_before_surcharge == pytest.approx(7.52, abs=1e-6)
+    # merged_base = 25 - 0.2 = 24.8 → 2.40 + (24.8 - 10)*0.40 = 8.32 (누진공제 1.6억과 같은 값)
+    assert result.tax_before_surcharge == pytest.approx(8.32, abs=1e-6)
     # total_gift(25) > 20 & minor → 40% surcharge
-    assert result.generation_skip_surcharge == pytest.approx(3.008, abs=1e-6)
-    assert result.final_tax == pytest.approx(10.21216, abs=1e-4)
+    assert result.generation_skip_surcharge == pytest.approx(8.32 * 0.4, abs=1e-6)
+    assert result.final_tax == pytest.approx(8.32 * 1.4 * 0.97, abs=1e-4)
 
 
 def test_prior_gifts_10yr_merged_and_deducted_once():

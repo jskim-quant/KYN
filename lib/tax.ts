@@ -249,10 +249,7 @@ export function calcCapitalGainsTax(
   // 일반 장기보유특별공제 (소득세법§95②)
   let lthdRate = 0;
   if (['상업용부동산', '주거용부동산', '토지'].includes(asset.asset_type)) {
-    if (years >= 15) lthdRate = 0.30;
-    else if (years >= 10) lthdRate = 0.20;
-    else if (years >= 5)  lthdRate = 0.10;
-    else if (years >= 3)  lthdRate = 0.06;
+    lthdRate = years >= 3 ? Math.min(0.30, years * 0.02) : 0;
   }
 
   const deductedGain  = gain * (1 - lthdRate);
@@ -1543,11 +1540,7 @@ export function calcCarryOverCGT(
   // 장기보유특별공제 — 일반 부동산
   function lthdForYears(years: number, type: string): number {
     if (!['상업용부동산', '주거용부동산', '토지'].includes(type)) return 0;
-    if (years >= 15) return 0.30;
-    if (years >= 10) return 0.20;
-    if (years >= 5)  return 0.10;
-    if (years >= 3)  return 0.06;
-    return 0;
+    return years >= 3 ? Math.min(0.30, years * 0.02) : 0;
   }
 
   // 이월과세 적용 CGT: 원취득가 기준

@@ -69,12 +69,9 @@ export const SHORT_TERM_RATES = {
   under2yr:  0.40,
 };
 /** 일반 장기보유특별공제 (부동산) */
-export const LTHD_RATES: Array<{ minYears: number; rate: number }> = [
-  { minYears: 15, rate: 0.30 },
-  { minYears: 10, rate: 0.20 },
-  { minYears:  5, rate: 0.10 },
-  { minYears:  3, rate: 0.06 },
-];
+// 3년 6%부터 매년 2%p씩 늘어 15년 이상 30% (소득세법 제95조 표1)
+export const LTHD_RATES: Array<{ minYears: number; rate: number }> =
+  Array.from({ length: 13 }, (_, i) => ({ minYears: 15 - i, rate: (15 - i) * 2 / 100 }));
 /** 1세대1주택 장기보유특별공제 최대 */
 export const LTHD_ONE_HOUSE_MAX = 0.80;
 /** 기본공제 (억) */
