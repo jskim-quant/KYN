@@ -1,0 +1,94 @@
+'use client';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { createClient } from '@/lib/supabase';
+import { usePlanner } from './Provider';
+import s from './planner.module.css';
+
+const NAV = [['', '현황'], ['/family', '가족·자산'], ['/plan', '전략'], ['/execute', '실행']] as const;
+const OLD = ['/dashboard/members', '/dashboard/assets', '/dashboard/tax', '/dashboard/scenarios', '/dashboard/strategy', '/dashboard/engine-v2'];
+
+function Account() {
+  const router = useRouter();
+  const path = usePathname();
+  const { familyName, dirty, hasFamily, setError } = usePlanner();
+  const [code, setCode] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    const db = createClient();
+    db.auth.getUser().then(({ data }) => { if (!data.user) router.push('/auth/login'); });
+    db.from('families').select('invite_code').limit(1).maybeSingle().then(({ data }) => setCode(data?.invite_code ?? ''));
+  }, [router]);
+  async function logout() {
+    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 그래도 로그아웃할까요?')) return;
+    await createClient().auth.signOut();
+    window.location.assign('/');
+  }
+  return (
+    <details className={s.menu} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{familyName || '계정'}</summary>
+      <div>
+        {hasFamily && code && <button type="button" onClick={async () => {
+          try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError(`초대 코드: ${code}`); }
+        }}><span>초대 코드 복사</span><span>{copied ? '복사됨' : code}</span></button>}
+        <Link href="/dashboard/settings">설정</Link>
+        <button type="button" onClick={logout}>로그아웃</button>
+      </div>
+    </details>
+  );
+}
+
+export default function Shell({ children }: { children: React.ReactNode }) {
+  const p = usePlanner();
+  const path = usePathname();
+  const old = OLD.some((o) => path === o || path.startsWith(`${o}/`));
+  // 예전 화면에서 고친 구성원·자산을 새 화면이 다시 읽게 한다
+  const wasOld = useRef(old);
+  useEffect(() => { if (wasOld.current && !old) window.location.reload(); wasOld.current = old; }, [old]);
+  return (
+    <>
+      <header className={s.top}>
+        <div className={s.topRow}>
+          <Link href={p.demo ? '/' : '/dashboard'} className={s.mark}>KYN</Link>
+          <nav className={s.nav} aria-label="승계 계획">
+            {NAV.map(([to, label]) => <Link key={to} href={`${p.base}${to}`} aria-current={path === `${p.base}${to}` ? 'page' : undefined}>{label}</Link>)}
+          </nav>
+          {p.demo ? <Link href="/auth/signup" className={`${s.plain} ${s.small}`}>내 가족으로 시작</Link> : <Account />}
+        </div>
+      </header>
+      {p.demo && <div className={s.strip}><div>
+        <span>합성 데이터로 둘러보는 화면입니다. 고친 내용은 저장되지 않습니다.</span>
+        <label>사례 <select onChange={(e) => p.loadDemo(e.target.value)} defaultValue="base" style={{ minHeight: 36, font: 'inherit', marginLeft: 6 }}>
+          <option value="base">토지와 상가를 가진 3대 가족</option><option value="corporate">법인 두 개를 가진 가족</option></select></label>
+      </div></div>}
+      {old && <div className={s.strip}><div>
+        <span>예전 화면입니다. 여기서 나온 숫자는 새 계획과 계산 방식이 다릅니다.</span>
+        <Link href="/dashboard/plan" className={s.quiet} style={{ minHeight: 0 }}>새 전략 화면으로</Link>
+      </div></div>}
+      {p.dirty && !old && <div className={s.strip} role="status"><div>
+        <span>저장하지 않은 변경이 있습니다.</span>
+        <button type="button" className={`${s.primary} ${s.small}`} disabled={p.saving} onClick={() => p.save()}>{p.saving ? '저장 중' : '변경 저장'}</button>
+      </div></div>}
+      <main>
+        {old ? <div className="kyn-dashboard-content">{children}</div> : (
+          <div className={s.page}>
+            {p.error && <div className={s.alert} role="alert" style={{ marginTop: 0, marginBottom: 24 }}>{p.error}</div>}
+            {p.where === 'device' && !p.demo && path !== '/dashboard/settings' && <p className={s.caution} style={{ marginTop: 0, marginBottom: 24 }}>
+              계획을 이 기기에만 저장하고 있습니다. 다른 기기나 가족과 함께 보려면 <Link href="/dashboard/settings" style={{ textDecoration: 'underline' }}>설정</Link>에서 저장소를 준비하세요.</p>}
+            {p.loading ? <p>가족 정보를 불러오는 중입니다.</p>
+              : !p.family && path !== '/dashboard/settings' ? <NoFamily /> : children}
+          </div>)}
+      </main>
+    </>
+  );
+}
+
+function NoFamily() {
+  const p = usePlanner();
+  return p.demo ? <p>합성 사례를 불러오지 못했습니다. 계산 서버가 켜져 있는지 확인하세요.</p>
+    : <><h1>연결된 가족이 없습니다</h1><p className={s.lead}>가족을 새로 만들거나 초대 코드로 합류하면 여기에서 계획을 시작합니다.</p>
+      <div className={s.bar}><Link href="/auth/signup" className={s.primary}>가족 만들기 또는 합류</Link></div></>;
+}

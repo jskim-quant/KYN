@@ -24,7 +24,7 @@ from app.succession.demo import GROWTH, demo_corporate_family, demo_family
 from app.succession.model import Family
 from app.succession.report import build_pdf
 from app.succession.rulebook import RuleBook
-from app.succession.service import LIMITATIONS, AnalyzeRequest, analyze, balance_sheet, input_warnings
+from app.succession.service import LIMITATIONS, AnalyzeRequest, analyze, balance_sheet, input_warnings, snapshot
 from app.succession.stopping import StoppingInput, solve
 
 log = logging.getLogger("kyn.v3")
@@ -98,6 +98,12 @@ def demo(growth: str = "base", building_loan: int = 500_000_000, kind: str = "fa
 @router.post("/balance-sheet")
 def sheet(fam: Family):
     return {**balance_sheet(fam), "warnings": input_warnings(fam)}
+
+
+@router.post("/snapshot")
+def now(fam: Family):
+    """전략 없이, 오늘 상속되거나 팔았을 때의 세금."""
+    return snapshot(fam)
 
 
 @router.post("/analyze", status_code=202)

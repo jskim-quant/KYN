@@ -78,6 +78,7 @@ class Asset(Strict):
     no_sale: bool = False
     no_transfer: bool = False
     min_hold_until: Optional[int] = None
+    recipients: Optional[list[str]] = Field(None, description="생전에 넘겨받을 수 있는 구성원. None이면 제한 없음, 빈 목록이면 가족에게 넘기지 않음")
 
     @model_validator(mode="after")
     def _shares(self):
@@ -196,6 +197,7 @@ class Family(Strict):
             raise ValueError(f"등록되지 않은 구성원 참조: {sorted(set(refs) - known)}")
         refs = [h.owner_id for a in self.assets for h in a.holdings] + [l.borrower_id for l in self.family_loans]
         refs += [h.owner_id for c in self.corporations for h in c.shareholders]
+        refs += [r for a in self.assets for r in a.recipients or []]
         if set(refs) - known - corps:
             raise ValueError(f"등록되지 않은 구성원·법인 참조: {sorted(set(refs) - known - corps)}")
         for a in self.assets:

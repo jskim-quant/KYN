@@ -1,7 +1,7 @@
 import type { Asset, AssetKind, Family, Holding, Member } from './types';
 
 const EOK = 1e8;
-const KIND: Record<string, AssetKind> = {
+export const KIND: Record<string, AssetKind> = {
   토지: 'land', 농지: 'land', 임야: 'land', 상업용부동산: 'commercial', 오피스텔: 'commercial', 주거용부동산: 'home',
   금융자산: 'financial', 예금채권: 'financial',
 };

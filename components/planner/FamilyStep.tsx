@@ -1,0 +1,311 @@
+'use client';
+import Link from 'next/link';
+import { useState } from 'react';
+import type { Asset, Corporation, Family, Holding, Member } from '@/lib/succession/types';
+import { EOK, eok } from '@/lib/succession/format';
+import { netWorth, removeParty, type Issue } from '@/lib/planner/family';
+import GenerationMap from './GenerationMap';
+import { usePlanner } from './Provider';
+import s from './planner.module.css';
+
+export function Num({ label, value, onChange, scale = 1, step = 1, optional = false }: {
+  label: string; value: number | null; onChange: (v: number | null) => void; scale?: number; step?: number; optional?: boolean;
+}) {
+  return (
+    <label className={s.field}>{label}
+      <input type="number" step={step} inputMode="decimal" defaultValue={value == null ? '' : +(value / scale).toFixed(6)} key={`${label}${value}`} placeholder={optional ? '미입력' : undefined}
+        onBlur={(e) => {
+          const t = e.target.value.trim();
+          const v = t === '' ? (optional ? null : 0) : Number(t) * scale;
+          const out = v == null ? null : scale >= 1e6 ? Math.round(v) : v;
+          if (out !== value) onChange(out);
+        }} />
+    </label>);
+}
+const Text = ({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) => (
+  <label className={s.field}>{label}<input value={value} onChange={(e) => onChange(e.target.value)} /></label>);
+const Pick = ({ label, value, onChange, items }: { label: string; value: string; onChange: (v: string) => void; items: [string, string][] }) => (
+  <label className={s.field}>{label}<select value={value} onChange={(e) => onChange(e.target.value)}>{items.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>);
+const Check = ({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) => (
+  <label className={s.check}><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}</label>);
+
+const KINDS: [Asset['kind'], string][] = [['land', '토지'], ['commercial', '상가·건물'], ['home', '실거주 주택'], ['financial', '금융자산'], ['business', '사업 (법인 소유)']];
+const uuid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)));
+
+export default function FamilyStep() {
+  const p = usePlanner();
+  const f = p.family!;
+  const [open, setOpen] = useState('');
+  const worth = netWorth(f);
+  const corps = f.corporations ?? [];
+  const parties: [string, string][] = [...f.members, ...corps].map((x) => [x.id, x.name]);
+  const name = (id: string) => parties.find(([k]) => k === id)?.[1] ?? '?';
+  const toggle = (id: string) => setOpen((o) => (o === id ? '' : id));
+  const person = f.members.find((m) => m.id === open);
+  const block = p.problems.filter((x) => x.level === 'block');
+  const check = p.problems.filter((x) => x.level === 'check');
+
+  const setMember = (id: string, x: Partial<Member>) => p.edit({ ...f, members: f.members.map((m) => (m.id === id ? { ...m, ...x } : m)) });
+  function remove(id: string) {
+    const out = removeParty(f, id);
+    if (typeof out === 'string') { window.alert(out); return; }
+    if (!window.confirm(`${name(id)}을(를) 지울까요? 저장하면 되돌릴 수 없습니다.`)) return;
+    p.edit(out); setOpen('');
+  }
+  const blank = (x: Partial<Member>): Member => ({
+    id: uuid(), name: '새 구성원', birth_year: 1980, sex: 'F', spouse_id: null, parent_ids: [], tax_residency: 'KR', nationality: 'KR',
+    cash: 0, net_income: 0, taxable_income: 0, living_expense: 0, marriage_year: null, ...x });
+  function add(kind: 'first' | 'spouse' | 'child' | 'parent', of?: Member) {
+    let members = [...f.members];
+    let n: Member;
+    if (kind === 'spouse' && of) {
+      n = blank({ name: `${of.name} 배우자`, birth_year: of.birth_year, sex: of.sex === 'M' ? 'F' : 'M', spouse_id: of.id });
+      members = members.map((m) => (m.id === of.id ? { ...m, spouse_id: n.id } : m.parent_ids.length === 1 && m.parent_ids[0] === of.id ? { ...m, parent_ids: [of.id, n.id] } : m));
+    } else if (kind === 'child' && of) n = blank({ name: `${of.name} 자녀`, birth_year: of.birth_year + 30, parent_ids: [of.id, ...(of.spouse_id ? [of.spouse_id] : [])] });
+    else if (kind === 'parent' && of) {
+      n = blank({ name: `${of.name} 부모`, birth_year: of.birth_year - 30, spouse_id: of.parent_ids[0] ?? null });
+      members = members.map((m) => (m.id === of.id ? { ...m, parent_ids: [...m.parent_ids, n.id] } : m.id === n.spouse_id ? { ...m, spouse_id: n.id } : m));
+    } else n = blank({ name: '본인', birth_year: 1965 });
+    p.edit({ ...f, members: [...members, n] }); setOpen(n.id);
+  }
+  function addAsset() {
+    const id = uuid();
+    p.edit({ ...f, assets: [...f.assets, {
+      id, name: '새 자산', kind: 'commercial', market_value: 5 * EOK, tax_value: null, annual_rent: 0, annual_expense: 0, annual_holding_tax: null, loan_rate: 0.045,
+      non_business_land: false, no_sale: false, no_transfer: false, price: { kind: 'gbm', mu: 0.03, sigma: 0.1 },
+      holdings: [{ owner_id: (person ?? f.members[0]).id, share: 1, acquisition_cost: 5 * EOK, acquisition_year: 2015, loan: 0, deposit: 0 }] }] });
+    setOpen(id);
+  }
+  function addCorp() {
+    const id = `c_${Date.now().toString(36)}`;
+    const year = f.assumptions.base_year - 5;
+    p.edit({ ...f, corporations: [...corps, { id, name: '새 법인', founded_year: year, cash: 0, paid_in: 0.1 * EOK, past_net_income: [0, 0, 0], small_family: true, sme: true,
+      shareholders: [{ owner_id: f.members[0].id, share: 1, acquisition_cost: 0.1 * EOK, acquisition_year: year }] }] });
+    setOpen(id);
+  }
+
+  return (
+    <>
+      <h1>누가 누구의 가족이고, 무엇을 가지고 있나요?</h1>
+      <p className={s.lead}>금액은 억원으로 적습니다. 여기 적은 내용으로 현황, 전략, 실행 계획을 모두 계산합니다.</p>
+      {p.notes.length > 0 && <div className={s.caution}><b>기존 자료에서 채운 값입니다. 다르면 고쳐 주세요.</b><ul className={s.list}>{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+        <button type="button" className={s.quiet} onClick={p.clearNotes}>확인했습니다</button></div>}
+
+      <section className={s.section}>
+        <div className={s.head}><h2>가족</h2>{f.members.length > 0 && <p className={s.note}>이름을 누르면 고치거나, 배우자·자녀·부모를 이어서 추가할 수 있습니다.</p>}</div>
+        {f.members.length === 0 ? <div className={s.bar}><button type="button" className={s.primary} onClick={() => add('first')}>본인부터 추가하기</button></div>
+          : <GenerationMap family={f} worth={worth} selected={person?.id} onPick={toggle} />}
+        {person && <PersonEditor key={person.id} m={person} f={f} set={(x) => setMember(person.id, x)} edit={p.edit} add={(k) => add(k, person)} remove={() => remove(person.id)} full={f.members.length >= 12} />}
+      </section>
+
+      {f.members.length > 0 && <section className={s.section}>
+        <div className={s.head}><h2>자산과 빚</h2><button type="button" className={`${s.plain} ${s.small}`} disabled={f.assets.length >= 15} onClick={addAsset}>자산 추가</button></div>
+        <div style={{ marginTop: 12 }}>
+          {f.assets.length === 0 && <p className={s.note}>부동산, 예금, 주식을 하나씩 추가하세요. 구성원의 현금은 위에서 이름을 눌러 적습니다.</p>}
+          {f.assets.map((a) => (
+            <div key={a.id}>
+              <button type="button" className={s.row} aria-expanded={open === a.id} onClick={() => toggle(a.id)}>
+                <b>{a.name}</b><span>{eok(a.market_value)}</span>
+                <span>{a.holdings.map((h) => `${name(h.owner_id)}${a.holdings.length > 1 ? ` ${Math.round(h.share * 100)}%` : ''}`).join(', ')}{debt(a) > 0 ? `, 빚 ${eok(debt(a))}` : ''}</span>
+                <span>{open === a.id ? '닫기' : '고치기'}</span>
+              </button>
+              {open === a.id && <AssetEditor a={a} parties={parties} set={(x) => p.edit({ ...f, assets: f.assets.map((q) => (q.id === a.id ? { ...q, ...x } : q)) })}
+                remove={() => { if (window.confirm(`${a.name}을(를) 지울까요? 저장하면 되돌릴 수 없습니다.`)) { p.edit({ ...f, assets: f.assets.filter((q) => q.id !== a.id) }); setOpen(''); } }} />}
+            </div>))}
+        </div>
+      </section>}
+
+      {f.members.length > 0 && <section className={s.section}>
+        <div className={s.head}><h2>가족법인</h2><button type="button" className={`${s.plain} ${s.small}`} disabled={corps.length >= 6} onClick={addCorp}>법인 추가</button></div>
+        {corps.length === 0 && <p className={s.note}>이미 있는 법인만 적습니다. 새로 세우는 편이 나은지는 전략에서 비교합니다.</p>}
+        <div style={{ marginTop: 12 }}>
+          {corps.map((c) => (
+            <div key={c.id}>
+              <button type="button" className={s.row} aria-expanded={open === c.id} onClick={() => toggle(c.id)}>
+                <b>{c.name}</b><span>{c.founded_year}년 설립</span><span>{c.shareholders.map((h) => `${name(h.owner_id)} ${Math.round(h.share * 100)}%`).join(', ')}</span><span>{open === c.id ? '닫기' : '고치기'}</span>
+              </button>
+              {open === c.id && <CorpEditor c={c} f={f} parties={parties} edit={p.edit} remove={() => remove(c.id)} />}
+            </div>))}
+        </div>
+      </section>}
+
+      {f.members.length > 1 && <Records f={f} edit={p.edit} parties={parties} />}
+
+      <section className={s.section}>
+        <h2>{block.length ? '계산하기 전에 채울 것' : '이제 계산할 수 있습니다'}</h2>
+        {block.length > 0 && <Issues xs={block} />}
+        {!block.length && <p className={s.note}>{check.length ? `아래 ${check.length}가지를 확인하면 결과가 더 정확해집니다.` : '빠진 값이 없습니다.'}</p>}
+        {check.length > 0 && <Issues xs={check} />}
+        <div className={s.bar}>
+          {p.dirty && <button type="button" className={s.plain} disabled={p.saving} onClick={() => p.save()}>{p.saving ? '저장 중' : '변경 저장'}</button>}
+          {!block.length && <Link href={`${p.base}/plan`} className={s.primary}>전략 비교하기</Link>}
+        </div>
+      </section>
+    </>
+  );
+}
+const debt = (a: Asset) => a.holdings.reduce((x, h) => x + h.loan + h.deposit, 0);
+const Issues = ({ xs }: { xs: Issue[] }) => <ul className={s.list}>{xs.map((x) => <li key={x.text}>{x.text}</li>)}</ul>;
+
+function PersonEditor({ m, f, set, edit, add, remove, full }: {
+  m: Member; f: Family; set: (x: Partial<Member>) => void; edit: (f: Family) => void; add: (k: 'spouse' | 'child' | 'parent') => void; remove: () => void; full: boolean;
+}) {
+  const others: [string, string][] = [['', '없음'], ...f.members.filter((x) => x.id !== m.id).map((x) => [x.id, x.name] as [string, string])];
+  const setSpouse = (id: string) => edit({ ...f, members: f.members.map((x) => {
+    if (x.id === m.id) return { ...x, spouse_id: id || null };
+    if (x.id === id) return { ...x, spouse_id: m.id };
+    return x.spouse_id === m.id || (id && x.spouse_id === id) ? { ...x, spouse_id: null } : x;
+  }) });
+  const setParent = (k: number, id: string) => { const q = [m.parent_ids[0] ?? '', m.parent_ids[1] ?? '']; q[k] = id; set({ parent_ids: Array.from(new Set(q.filter(Boolean))) }); };
+  return (
+    <div className={s.editor}>
+      <div className={s.head}><h3>{m.name}</h3>
+        <div className={s.chips}>
+          {!m.spouse_id && <button type="button" className={`${s.plain} ${s.small}`} disabled={full} onClick={() => add('spouse')}>배우자 추가</button>}
+          <button type="button" className={`${s.plain} ${s.small}`} disabled={full} onClick={() => add('child')}>자녀 추가</button>
+          {m.parent_ids.length < 2 && <button type="button" className={`${s.plain} ${s.small}`} disabled={full} onClick={() => add('parent')}>부모 추가</button>}
+        </div></div>
+      <div className={s.grid}>
+        <Text label="이름 또는 가명" value={m.name} onChange={(v) => set({ name: v })} />
+        <Num label="출생연도" value={m.birth_year} onChange={(v) => set({ birth_year: v || m.birth_year })} />
+        <Pick label="성별 (기대여명에 사용)" value={m.sex} onChange={(v) => set({ sex: v as 'M' | 'F' })} items={[['M', '남성'], ['F', '여성']]} />
+        <Num label="현금·예금 (억)" value={m.cash} scale={EOK} step={0.1} onChange={(v) => set({ cash: v ?? 0 })} />
+        <Num label="세후 연소득 (억)" value={m.net_income} scale={EOK} step={0.1} onChange={(v) => set({ net_income: v ?? 0 })} />
+        <Num label="연 생활비 (억)" value={m.living_expense} scale={EOK} step={0.1} onChange={(v) => set({ living_expense: v ?? 0 })} />
+        <Num label="종합소득 과세표준 (억)" value={m.taxable_income} scale={EOK} step={0.1} onChange={(v) => set({ taxable_income: v ?? 0 })} />
+        <Pick label="세법상 거주지" value={m.tax_residency} onChange={(v) => set({ tax_residency: v })} items={[['KR', '한국'], ['DE', '독일'], ['US', '미국'], ['OTHER', '기타 해외']]} />
+        <Pick label="배우자" value={m.spouse_id ?? ''} onChange={setSpouse} items={others} />
+        <Pick label="부모 1" value={m.parent_ids[0] ?? ''} onChange={(v) => setParent(0, v)} items={others} />
+        <Pick label="부모 2" value={m.parent_ids[1] ?? ''} onChange={(v) => setParent(1, v)} items={others} />
+        <Num label="혼인(예정) 연도" value={m.marriage_year} optional onChange={(v) => set({ marriage_year: v || null })} />
+      </div>
+      <button type="button" className={s.quiet} style={{ marginTop: 12 }} onClick={remove}>이 구성원 지우기</button>
+    </div>);
+}
+
+function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, string][]; set: (x: Partial<Asset>) => void; remove: () => void }) {
+  const setH = (j: number, x: Partial<Holding>) => set({ holdings: a.holdings.map((h, k) => (k === j ? { ...h, ...x } : h)) });
+  const one = a.holdings.length === 1;
+  const estate = a.kind === 'land' || a.kind === 'commercial' || a.kind === 'home';
+  return (
+    <div className={s.editor}>
+      <div className={s.grid} style={{ marginTop: 0 }}>
+        <Text label="이름" value={a.name} onChange={(v) => set({ name: v })} />
+        <Pick label="종류" value={a.kind} onChange={(v) => set({ kind: v as Asset['kind'], non_business_land: v === 'land' && a.non_business_land, no_sale: v === 'home' ? true : a.no_sale })} items={KINDS} />
+        <Num label="시장가격 (억)" value={a.market_value} scale={EOK} step={0.5} onChange={(v) => set({ market_value: v || a.market_value })} />
+        {a.kind !== 'financial' && <Num label="세법상 평가액 (억)" value={a.tax_value} scale={EOK} step={0.5} optional onChange={(v) => set({ tax_value: v || null })} />}
+        {a.kind === 'financial' ? <Num label="연 이자·배당 (%)" value={Number(a.income_yield ?? 0)} scale={0.01} step={0.5} onChange={(v) => set({ income_yield: v ?? 0 })} />
+          : <Num label={a.kind === 'business' ? '연 영업이익 (억)' : '연 임대수입 (억)'} value={a.annual_rent} scale={EOK} step={0.1} onChange={(v) => set({ annual_rent: v ?? 0 })} />}
+        {estate && <Num label="연 보유세 (억)" value={a.annual_holding_tax} scale={EOK} step={0.01} optional onChange={(v) => set({ annual_holding_tax: v })} />}
+      </div>
+      {a.kind === 'land' && <div style={{ marginTop: 8 }}><Check label="비사업용 토지 (양도세가 무거워집니다)" on={a.non_business_land} set={(v) => set({ non_business_land: v })} /></div>}
+      {a.holdings.map((h, j) => (
+        <div key={`${h.owner_id}${j}`} className={s.group}>
+          <div className={s.head}><h3>{one ? '소유자와 취득' : `소유자 ${j + 1}`}</h3>{!one && <button type="button" className={s.quiet} onClick={() => set({ holdings: a.holdings.filter((_, k) => k !== j) })}>빼기</button>}</div>
+          <div className={s.grid}>
+            <Pick label="소유자" value={h.owner_id} onChange={(v) => setH(j, { owner_id: v })} items={parties} />
+            {!one && <Num label="지분 (%)" value={h.share} scale={0.01} step={5} onChange={(v) => setH(j, { share: v ?? 0 })} />}
+            <Num label={one ? '취득가 (억)' : '이 지분의 취득가 (억)'} value={h.acquisition_cost} scale={EOK} step={0.5} onChange={(v) => setH(j, { acquisition_cost: v ?? 0 })} />
+            <Num label="취득연도" value={h.acquisition_year} onChange={(v) => setH(j, { acquisition_year: v || h.acquisition_year })} />
+            {a.kind !== 'financial' && <Num label="담보대출 (억)" value={h.loan} scale={EOK} step={0.5} onChange={(v) => setH(j, { loan: v ?? 0 })} />}
+            {estate && <Num label="임대보증금 (억)" value={h.deposit} scale={EOK} step={0.1} onChange={(v) => setH(j, { deposit: v ?? 0 })} />}
+          </div>
+        </div>))}
+      <div className={s.bar}>
+        {a.kind !== 'business' && a.holdings.length < parties.length && <button type="button" className={`${s.plain} ${s.small}`} onClick={() => {
+          const free = parties.find(([id]) => !a.holdings.some((h) => h.owner_id === id))!;
+          const last = a.holdings[a.holdings.length - 1];
+          const half = Math.round(last.share * 50) / 100;
+          set({ holdings: [...a.holdings.slice(0, -1), { ...last, share: +(last.share - half).toFixed(4) }, { owner_id: free[0], share: half, acquisition_cost: 0, acquisition_year: last.acquisition_year, loan: 0, deposit: 0 }] });
+        }}>공동소유자 추가</button>}
+      </div>
+      <details className={s.more}>
+        <summary>가격 가정과 비용</summary>
+        <p className={s.note}>상승률은 전망이 아니라 비교를 위한 가정입니다.</p>
+        <div className={s.grid}>
+          <Num label="연 상승률 (%)" value={a.price.mu} scale={0.01} step={0.5} onChange={(v) => set({ price: { ...a.price, mu: v ?? 0 } })} />
+          <Num label="연 변동성 (%)" value={a.price.sigma} scale={0.01} step={1} onChange={(v) => set({ price: { ...a.price, sigma: v ?? 0 } })} />
+          <Num label="연 유지비 (억)" value={a.annual_expense} scale={EOK} step={0.01} onChange={(v) => set({ annual_expense: v ?? 0 })} />
+          <Num label="대출금리 (%)" value={a.loan_rate} scale={0.01} step={0.1} onChange={(v) => set({ loan_rate: v ?? 0 })} />
+        </div>
+      </details>
+      <button type="button" className={s.quiet} onClick={remove}>이 자산 지우기</button>
+    </div>);
+}
+
+function CorpEditor({ c, f, parties, edit, remove }: { c: Corporation; f: Family; parties: [string, string][]; edit: (f: Family) => void; remove: () => void }) {
+  const set = (x: Partial<Corporation>) => edit({ ...f, corporations: (f.corporations ?? []).map((q) => (q.id === c.id ? { ...q, ...x } : q)) });
+  const setS = (j: number, x: Partial<Corporation['shareholders'][number]>) => set({ shareholders: c.shareholders.map((h, k) => (k === j ? { ...h, ...x } : h)) });
+  const holders = parties.filter(([id]) => id !== c.id);
+  const loans = f.family_loans.map((l, i) => ({ l, i })).filter(({ l }) => l.borrower_id === c.id);
+  const setLoan = (i: number, x: Partial<Family['family_loans'][number]>) => edit({ ...f, family_loans: f.family_loans.map((l, k) => (k === i ? { ...l, ...x } : l)) });
+  return (
+    <div className={s.editor}>
+      <p className={s.note} style={{ marginTop: 0 }}>법인이 가진 부동산과 사업은 위 &lsquo;자산과 빚&rsquo;에서 소유자를 이 법인으로 고릅니다.</p>
+      <div className={s.grid}>
+        <Text label="이름" value={c.name} onChange={(v) => set({ name: v })} />
+        <Num label="설립연도" value={c.founded_year} onChange={(v) => set({ founded_year: v || c.founded_year })} />
+        <Num label="법인 현금 (억)" value={c.cash} scale={EOK} step={0.1} onChange={(v) => set({ cash: v ?? 0 })} />
+        <Num label="납입자본금 (억)" value={c.paid_in} scale={EOK} step={0.1} onChange={(v) => set({ paid_in: v || c.paid_in })} />
+        {['작년 순손익 (억)', '2년 전 순손익 (억)', '3년 전 순손익 (억)'].map((t, k) => <Num key={t} label={t} value={c.past_net_income[k]} scale={EOK} step={0.1}
+          onChange={(v) => set({ past_net_income: c.past_net_income.map((q, j) => (j === k ? v ?? 0 : q)) })} />)}
+      </div>
+      <div className={s.bar} style={{ marginTop: 8 }}>
+        <Check label="부동산임대·투자가 주업인 소규모 법인" on={c.small_family} set={(v) => set({ small_family: v })} />
+        <Check label="중소기업" on={c.sme} set={(v) => set({ sme: v })} />
+      </div>
+      {c.shareholders.map((h, j) => (
+        <div key={`${h.owner_id}${j}`} className={s.group}>
+          <div className={s.head}><h3>주주 {j + 1}</h3>{c.shareholders.length > 1 && <button type="button" className={s.quiet} onClick={() => set({ shareholders: c.shareholders.filter((_, k) => k !== j) })}>빼기</button>}</div>
+          <div className={s.grid}>
+            <Pick label="주주" value={h.owner_id} onChange={(v) => setS(j, { owner_id: v })} items={holders} />
+            <Num label="지분 (%)" value={h.share} scale={0.01} step={5} onChange={(v) => setS(j, { share: v ?? 0 })} />
+            <Num label="취득가 (억)" value={h.acquisition_cost} scale={EOK} step={0.1} onChange={(v) => setS(j, { acquisition_cost: v ?? 0 })} />
+            <Num label="취득연도" value={h.acquisition_year} onChange={(v) => setS(j, { acquisition_year: v || h.acquisition_year })} />
+          </div>
+        </div>))}
+      {loans.map(({ l, i }) => (
+        <div key={i} className={s.group}>
+          <div className={s.head}><h3>가족이 법인에 빌려준 돈</h3><button type="button" className={s.quiet} onClick={() => edit({ ...f, family_loans: f.family_loans.filter((_, k) => k !== i) })}>빼기</button></div>
+          <div className={s.grid}><Pick label="빌려준 사람" value={l.lender_id} onChange={(v) => setLoan(i, { lender_id: v })} items={f.members.map((m) => [m.id, m.name])} />
+            <Num label="남은 금액 (억)" value={l.principal} scale={EOK} step={0.1} onChange={(v) => setLoan(i, { principal: v || l.principal })} /></div>
+        </div>))}
+      <div className={s.bar}>
+        <button type="button" className={`${s.plain} ${s.small}`} disabled={c.shareholders.length >= holders.length} onClick={() => {
+          const free = holders.find(([id]) => !c.shareholders.some((h) => h.owner_id === id));
+          const last = c.shareholders[c.shareholders.length - 1];
+          const half = Math.round(last.share * 50) / 100;
+          if (free) set({ shareholders: [...c.shareholders.slice(0, -1), { ...last, share: +(last.share - half).toFixed(4) }, { owner_id: free[0], share: half, acquisition_cost: 0, acquisition_year: c.founded_year }] });
+        }}>주주 추가</button>
+        <button type="button" className={`${s.plain} ${s.small}`} onClick={() => edit({ ...f, family_loans: [...f.family_loans, { lender_id: f.members[0].id, borrower_id: c.id, principal: EOK }] })}>빌려준 돈 추가</button>
+      </div>
+      <button type="button" className={s.quiet} style={{ marginTop: 8 }} onClick={remove}>이 법인 지우기</button>
+    </div>);
+}
+
+function Records({ f, edit, parties }: { f: Family; edit: (f: Family) => void; parties: [string, string][] }) {
+  const people = f.members.map((m) => [m.id, m.name] as [string, string]);
+  const base = f.assumptions.base_year;
+  const setG = (i: number, x: Partial<Family['prior_gifts'][number]>) => edit({ ...f, prior_gifts: f.prior_gifts.map((g, k) => (k === i ? { ...g, ...x } : g)) });
+  const setL = (i: number, x: Partial<Family['family_loans'][number]>) => edit({ ...f, family_loans: f.family_loans.map((l, k) => (k === i ? { ...l, ...x } : l)) });
+  const ids = people.map(([id]) => id);
+  const personal = f.family_loans.map((l, i) => ({ l, i })).filter(({ l }) => ids.includes(l.borrower_id));
+  return (
+    <section className={s.section}>
+      <div className={s.head}><h2>이미 주고받은 것</h2>
+        <div className={s.chips}>
+          <button type="button" className={`${s.plain} ${s.small}`} onClick={() => edit({ ...f, prior_gifts: [...f.prior_gifts, { donor_id: ids[0], donee_id: ids[ids.length - 1], year: base - 3, amount: EOK / 2 }] })}>증여 추가</button>
+          <button type="button" className={`${s.plain} ${s.small}`} onClick={() => edit({ ...f, family_loans: [...f.family_loans, { lender_id: ids[0], borrower_id: ids[ids.length - 1], principal: EOK }] })}>빌려준 돈 추가</button>
+        </div></div>
+      <p className={s.note}>최근 10년 증여는 앞으로의 증여세와 상속세에 합쳐집니다. 빠뜨리면 세금이 적게 나옵니다.</p>
+      {f.prior_gifts.map((g, i) => (
+        <div key={`g${i}`} className={s.group}><div className={s.head}><h3>증여</h3><button type="button" className={s.quiet} onClick={() => edit({ ...f, prior_gifts: f.prior_gifts.filter((_, k) => k !== i) })}>빼기</button></div>
+          <div className={s.grid}><Pick label="준 사람" value={g.donor_id} onChange={(v) => setG(i, { donor_id: v })} items={people} /><Pick label="받은 사람" value={g.donee_id} onChange={(v) => setG(i, { donee_id: v })} items={people} />
+            <Num label="연도" value={g.year} onChange={(v) => setG(i, { year: v || g.year })} /><Num label="금액 (억)" value={g.amount} scale={EOK} step={0.1} onChange={(v) => setG(i, { amount: v || g.amount })} /></div></div>))}
+      {personal.map(({ l, i }) => (
+        <div key={`l${i}`} className={s.group}><div className={s.head}><h3>빌려준 돈</h3><button type="button" className={s.quiet} onClick={() => edit({ ...f, family_loans: f.family_loans.filter((_, k) => k !== i) })}>빼기</button></div>
+          <div className={s.grid}><Pick label="빌려준 사람" value={l.lender_id} onChange={(v) => setL(i, { lender_id: v })} items={people} /><Pick label="빌린 사람" value={l.borrower_id} onChange={(v) => setL(i, { borrower_id: v })} items={parties} />
+            <Num label="남은 금액 (억)" value={l.principal} scale={EOK} step={0.1} onChange={(v) => setL(i, { principal: v || l.principal })} /></div></div>))}
+    </section>);
+}

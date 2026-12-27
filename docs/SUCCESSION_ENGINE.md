@@ -10,7 +10,19 @@ cd backend && pip install -r requirements.txt && uvicorn app.main:app --port 800
 npm install && npm run dev      # http://localhost:3000/demo (로그인 없이 합성 데이터)
 ```
 
-로그인한 뒤에는 `/dashboard/succession`이 저장된 가족·자산을 불러온다.
+로그인한 뒤에는 `/dashboard`가 저장된 가족·자산을 불러온다.
+
+## 화면 흐름
+| 화면 | 답하는 질문 | 다음으로 넘기는 것 |
+|---|---|---|
+| 현황 `/dashboard` | 지금 상속되면 세금이 얼마인가 | 다음에 할 일 하나 |
+| 가족·자산 `/dashboard/family` | 누가 무엇을 가졌나 | 계산 입력 |
+| 전략 `/dashboard/plan` | 어떤 방법이 그대로 두는 것보다 나은가 | 고른 전략의 거래 목록 |
+| 실행 `/dashboard/execute` | 언제 무엇을 신고하고 준비하나 | 완료 표시와 실행일 |
+
+`/demo`는 같은 화면을 합성 데이터로 보여 준다. 상태는 `components/planner/Provider.tsx` 하나가 갖는다.
+
+계획을 여러 기기에서 보려면 Supabase SQL Editor에서 `supabase/migrations/003_planner_state.sql`을 한 번 실행한다. 실행 전에는 이 기기의 브라우저에만 저장한다.
 
 ## 배포
 

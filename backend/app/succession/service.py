@@ -144,6 +144,60 @@ def _after(fam: Family, rb: RuleBook, plan: Plan) -> dict:
     return Simulator(alive, build_market(alive, 200, 7), rb).run(plan).ownership_after
 
 
+def _still(fam: Family, horizon: int = 1) -> Family:
+    """가격·소득·이자를 멈추고 아무도 사망하지 않는 가족. 거래와 세금만의 효과를 본다."""
+    return fam.model_copy(update={
+        "members": [m.model_copy(update={"net_income": 0, "taxable_income": 0, "living_expense": 0}) for m in fam.members],
+        "assets": [a.model_copy(update={"annual_rent": 0, "annual_expense": 0, "annual_holding_tax": 0, "loan_rate": 0.0, "income_yield": 0.0,
+                                        "price": a.price.model_copy(update={"kind": "gbm", "mu": 0.0, "sigma": 0.0, "mu_se": 0.0})}) for a in fam.assets],
+        "assumptions": fam.assumptions.model_copy(update={
+            "horizon": horizon, "mortality": "fixed", "fixed_death_year": {}, "rate_sigma": 0.0, "cash_yield": 0.0, "inflation": 0.0,
+            "corp_annual_cost": 0, "settle_at_horizon": False, "cash_reserve": 0})})
+
+
+def snapshot(fam: Family) -> dict:
+    """오늘의 상태만으로 낼 세금. 가격·소득·이자를 0으로 멈추고 한 사람씩 사망한 경우와, 한 자산씩 판 경우를 따로 계산한다."""
+    rb = RuleBook(date(min(fam.assumptions.base_year - 1, date.today().year), 12, 27))
+    still = _still(fam)
+    plan = Plan(id="now", name="now", installment=False)
+    sheet = balance_sheet(fam)
+    worth = {m["id"]: m for m in sheet["members"]}
+    deaths = []
+    for m in fam.members:
+        if not any(m.id in x.parent_ids for x in fam.members):
+            continue
+        one = still.model_copy(update={"assumptions": still.assumptions.model_copy(update={"fixed_death_year": {m.id: 1}})})
+        r = Simulator(one, build_market(one, 2, 1), rb).run(plan)
+        t = float(np.mean(r.tax_nominal.get("inheritance", 0)))
+        liquid = max(0.0, float(worth[m.id]["cash"] + worth[m.id]["financial"]))
+        both = t
+        if m.spouse_id:  # 배우자공제로 미뤄진 세금까지 보려면 두 번째 상속을 함께 봐야 한다
+            two = still.model_copy(update={"assumptions": still.assumptions.model_copy(update={"horizon": 2, "fixed_death_year": {m.id: 1, m.spouse_id: 2}})})
+            both = float(np.mean(Simulator(two, build_market(two, 2, 1), rb).run(plan).tax_nominal.get("inheritance", 0)))
+        deaths.append({"id": m.id, "spouse_id": m.spouse_id, "tax_both": both, "name": m.name, "estate": worth[m.id]["net_worth"], "tax": t,
+                       "acquisition": float(np.mean(r.tax_nominal.get("acquisition", 0))), "liquid": liquid, "gap": max(0.0, t - liquid)})
+    sim = Simulator(still, build_market(still, 2, 1), rb)
+    sim.run(plan.model_copy(update={"id": "sale"}))
+    sim._reset(plan)
+    sales = []
+    for a in fam.assets:
+        for h in a.holdings:
+            i, k = sim.e[h.owner_id], sim.x[a.id]
+            if a.kind == AssetKind.BUSINESS or a.kind == AssetKind.HOME or i >= sim.nm:
+                continue
+            q = sim.units[k, i]
+            sales.append({"asset": a.id, "owner": h.owner_id, "value": a.market_value * h.share, "tax": float(sim._cgt(k, i, q, sim.mv(k)).mean())})
+    return {"base_year": fam.assumptions.base_year, "balance_sheet": sheet, "deaths": deaths, "sales": sales, "warnings": input_warnings(fam)}
+
+
+def _worth_after(fam: Family, rb: RuleBook, plan: Plan) -> Optional[dict]:
+    """오늘 가격 그대로 계획한 거래만 했을 때 개인별 순자산. 가격 조건이 붙은 계획은 정할 수 없어 비운다."""
+    if any(a.trigger for a in plan.actions):
+        return None
+    one = _still(fam, max((a.year for a in plan.actions), default=0) + 1)
+    return Simulator(one, build_market(one, 2, 7), rb).run(plan).worth_after
+
+
 def _detail(e: Evaluated, fam: Family, rb: RuleBook) -> dict:
     r, y0 = e.result, fam.assumptions.base_year
     q = np.percentile(r.wealth, [5, 25, 50, 75, 95], axis=1)
@@ -153,7 +207,7 @@ def _detail(e: Evaluated, fam: Family, rb: RuleBook) -> dict:
             "tax_by_year": [{"year": y0 + t, "tax": float(v)} for t, v in enumerate(r.tax_by_year)],
             "cash": [{"year": y0 + t, "cash": float(v)} for t, v in enumerate(r.cash_mean)],
             "shortfall_by_year": [{"year": y0 + t, "p": float(v)} for t, v in enumerate(r.short_by_year)],
-            "ownership_end": r.ownership_end, "ownership_after": _after(fam, rb, e.plan), "transactions": edges}
+            "ownership_end": r.ownership_end, "ownership_after": _after(fam, rb, e.plan), "worth_after": _worth_after(fam, rb, e.plan), "transactions": edges}
 
 
 def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: None) -> dict:
@@ -191,6 +245,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
                              "verdict": _verdict(e, hold, res["worth_it"])} for k, e in slots.items()],
         "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "detail": detail,
         "robustness": robust, "sequence": sequence, "rules": rb.citations(),
+        "filing": rb.params(date(fam.assumptions.base_year, 12, 31))["filing_deadlines"],
         "input_warnings": input_warnings(fam), "limitations": LIMITATIONS,
     }
     return json.loads(json.dumps(out, default=float))

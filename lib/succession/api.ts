@@ -1,4 +1,5 @@
-import type { Analysis, CorpResult, Family, StoppingResult } from './types';
+import type { Snapshot } from '@/lib/planner/types';
+import type { Analysis, CorpResult, Family, RuleRow, StoppingResult } from './types';
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/succession/${path}`, { ...init, cache: 'no-store' });
@@ -21,6 +22,8 @@ export interface LawStatus {
   report: { checked_at: string; laws: { law: string; effective: string; rules: string[]; upcoming: { effective: string; rules: string[] }[] }[] } | null;
 }
 export const getLawStatus = () => call<LawStatus>('law-status');
+export const getSnapshot = (family: Family) => post<Snapshot>('snapshot', family);
+export const getRules = () => call<RuleRow[]>('rules');
 export const runStopping = (x: unknown) => post<StoppingResult>('stopping', x);
 export const runCorporate = (x: unknown) => post<CorpResult>('corporate', x);
 export const reportUrl = (job: string) => `/api/succession/jobs/${job}/report.pdf`;

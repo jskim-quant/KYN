@@ -381,3 +381,21 @@
   validation_status: pending_review
   note: 자본금 증가 등록면허세 0.4%와 지방교육세. 대도시 3배 중과는 미반영.
   parameters: {rate: 0.0048}
+
+- rule_id: filing_deadlines
+  tax_type: filing
+  law_name: 상속세 및 증여세법, 소득세법, 지방세법
+  article_number: "상증세법 제67조·제68조, 소득세법 제105조, 지방세법 제20조"
+  effective_from: 2024-01-01
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
+  note: 달수는 거래한 달(주식 양도는 반기)의 말일부터 센다. 유상취득 취득세는 취득한 날부터 60일. 피상속인이나 상속인의 주소가 외국이면 상속세는 9개월.
+  parameters:
+    gift_months: 3
+    inheritance_months: 6
+    inheritance_months_abroad: 9
+    cgt_months: 2
+    cgt_burdened_gift_months: 3
+    share_cgt_months_after_half: 2
+    acquisition_gift_months: 3
+    acquisition_paid_days: 60

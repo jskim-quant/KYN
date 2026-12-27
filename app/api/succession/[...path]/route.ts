@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 const BACKEND = process.env.KYN_BACKEND_URL ?? 'http://localhost:8000';
 const ALLOWED = [
   /^GET (info|rules|demo|law-status)$/,
-  /^POST (analyze|stopping|corporate|balance-sheet)$/,
+  /^POST (analyze|snapshot|stopping|corporate|balance-sheet)$/,
   /^(GET|DELETE) jobs\/[\w-]{20,64}$/,
   /^GET jobs\/[\w-]{20,64}\/report\.pdf$/,
 ];
@@ -37,9 +37,9 @@ async function forward(req: NextRequest, { params }: { params: { path: string[] 
 
   const body = req.method === 'POST' ? await req.text() : undefined;
   if (body && body.length > MAX_BODY) return NextResponse.json({ detail: '입력이 너무 큽니다' }, { status: 413 });
-  if (user === 'demo' && path === 'analyze') {
+  if (user === 'demo' && (path === 'analyze' || path === 'snapshot')) {
     const parsed = safeParse(body);
-    if (parsed?.family?.synthetic !== true) {
+    if ((path === 'snapshot' ? parsed : parsed?.family)?.synthetic !== true) {
       return NextResponse.json({ detail: '로그인하지 않으면 합성 데이터만 분석할 수 있습니다' }, { status: 401 });
     }
   }
@@ -61,7 +61,7 @@ async function forward(req: NextRequest, { params }: { params: { path: string[] 
   }
 }
 
-function safeParse(text?: string): { family?: { synthetic?: boolean } } | null {
+function safeParse(text?: string): { synthetic?: boolean; family?: { synthetic?: boolean } } | null {
   try {
     return JSON.parse(text ?? '');
   } catch {

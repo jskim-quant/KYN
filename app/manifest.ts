@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: 'KYN',
     description: '가족 자산승계 의사결정 엔진',
     lang: 'ko',
-    start_url: '/dashboard/succession',
+    start_url: '/dashboard',
     display: 'standalone',
     background_color: '#FFFFFF',
     theme_color: '#1C1D1F',

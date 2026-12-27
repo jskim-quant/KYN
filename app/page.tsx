@@ -36,7 +36,7 @@ export default function HomePage() {
             </p>
             <div className="cta-row">
               <Link href="/auth/signup" className="cta-primary">가족 계정 만들기</Link>
-              <Link href="/auth/signup" className="cta-link">→ 초대 코드로 합류</Link>
+              <Link href="/demo" className="cta-link">예시 가족으로 둘러보기</Link>
             </div>
           </div>
         </section>

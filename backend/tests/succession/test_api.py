@@ -87,3 +87,32 @@ def test_law_status_never_exposes_the_key(monkeypatch):
     monkeypatch.setenv("LAW_GO_KR_OC", "secret-oc")
     r = client.get("/v3/law-status")
     assert r.json()["configured"] is True and "secret-oc" not in r.text
+
+
+def test_snapshot_matches_hand_calculation():
+    """부의 재산은 상가 20억뿐이고 배우자가 없다. 자녀 한 명이 상속한다."""
+    who = lambda i, y, **k: {"id": i, "name": i, "birth_year": y, "sex": "M", **k}
+    fam = {"name": "t", "members": [who("F", 1950, cash=0), who("K", 1985, parent_ids=["F"])],
+           "assets": [{"id": "L", "name": "상가", "kind": "commercial", "market_value": 2_000_000_000, "annual_rent": 90_000_000,
+                       "holdings": [{"owner_id": "F", "share": 1, "acquisition_cost": 2_000_000_000, "acquisition_year": 2010}]}]}
+    r = client.post("/v3/snapshot", json=fam).json()
+    d, = r["deaths"]
+    # 20억 - 일괄공제 5억 = 15억 -> 2.4억 + 5억 x 40% = 4.4억, 신고세액공제 3%
+    assert d["tax"] == pytest.approx(440_000_000 * .97, rel=1e-6)
+    assert d["liquid"] == 0 and d["gap"] == pytest.approx(d["tax"])
+    assert r["sales"][0]["tax"] == 0  # 차익 없음
+
+
+def test_recipients_limit_transfers():
+    from app.succession.demo import demo_family
+    from app.succession.model import Action, Family, Plan
+    from app.succession.substance import check_plan
+    raw = demo_family().model_dump(mode="json")
+    a = next(x for x in raw["assets"] if x["kind"] == "land")
+    owner = a["holdings"][0]["owner_id"]
+    kids = [m["id"] for m in raw["members"] if owner in m["parent_ids"]]
+    others = [m["id"] for m in raw["members"] if m["id"] not in (owner, kids[0])]
+    a["recipients"] = [kids[0]]
+    fam = Family.model_validate(raw)
+    code = lambda to: {f.code for f in check_plan(fam, Plan(id="p", name="p", actions=[Action(kind="gift_asset", year=0, source=owner, target=to, asset_id=a["id"])]))}
+    assert "RECIPIENT" not in code(kids[0]) and "RECIPIENT" in code(others[0])

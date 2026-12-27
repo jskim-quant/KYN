@@ -65,6 +65,8 @@ def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CO
             add("reject", "BUSINESS", f"{a.name}: 사업만 떼어 옮기는 거래(사업양수도·분할)는 지원하지 않는다. 주식이나 합병으로 옮긴다")
         if a.no_transfer:
             add("reject", "PROTECTED_TRANSFER", f"{a.name}: 사용자가 이전을 금지했다")
+        if a.recipients is not None and act.kind in {"gift_asset", "related_sale", "exchange", "contribute"} and act.target not in a.recipients:
+            add("reject", "RECIPIENT", f"{a.name}: 받을 사람으로 정하지 않은 상대에게 넘기는 거래다")
         if a.no_sale and act.kind in {"sell", "related_sale", "exchange"}:
             add("reject", "PROTECTED_SALE", f"{a.name}: 사용자가 매각을 금지했다")
         if a.min_hold_until and year < a.min_hold_until:

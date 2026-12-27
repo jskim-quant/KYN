@@ -107,6 +107,7 @@ class Result:
     ownership_end: dict[str, dict[str, float]]
     log: list[dict] = field(default_factory=list)
     ownership_after: dict[str, dict[str, float]] = field(default_factory=dict)  # 마지막 계획 거래 직후
+    worth_after: dict[str, float] = field(default_factory=dict)  # 같은 시점의 개인별 순자산
     unsupported: dict[str, float] = field(default_factory=dict)  # 계산하지 못한 과세가 생긴 경로 비율
 
     @cached_property
@@ -919,7 +920,7 @@ class Simulator(CapitalMixin):
             for k, act in enumerate(plan.actions):
                 self._act(k, act)
             if t == last:
-                after = self._ownership()
+                after, worth = self._ownership(), self._worth()
             if t:
                 for d in sorted(range(self.nm), key=lambda i: -self.age0[i]):
                     dead = self.alive[d] & (self.mk.death[d] <= t)
@@ -934,8 +935,17 @@ class Simulator(CapitalMixin):
         if self.a.settle_at_horizon:
             self._settle()
         return Result(plan, wealth, self.consolidated(), self.tax_n, self.tax_pv, self.tax_year, self.cost,
-                      self.short, self.forced, self.gap, unresolved, repaid, self.short_y, cash, ownership, self.log, after,
+                      self.short, self.forced, self.gap, unresolved, repaid, self.short_y, cash, ownership, self.log, after, worth,
                       {k: float(v.mean()) for k, v in self.unsupported.items() if v.any()})
+
+    def _worth(self) -> dict[str, float]:
+        """구성원별 순자산. 법인 지분과 가족 대여금을 포함한다."""
+        out = {}
+        for i in range(self.nm):
+            gross = sum((self.units[k, i] * self.mv(k) for k in range(self.A) if self.units[k, i].any()), np.zeros(self.N))
+            net = gross + self.cash[i] - self.loan[:, i].sum(0) - self.dep[:, i].sum(0) + self.il[i].sum(0) - self.il[:, i].sum(0) - self.due[i]
+            out[self.ids[i]] = float(net.mean())
+        return out
 
     def _ownership(self) -> dict[str, dict[str, float]]:
         return {self.aids[a]: {self.ids[e]: float(self.units[a, e].mean()) for e in range(self.E)

@@ -10,7 +10,7 @@ const STATUS: Record<PlanRow['status'], [string, string]> = {
   beneficial: ['유지보다 유리', s.good], not_beneficial: ['실익 없음', s.warn], benchmark: ['비교 기준', ''], rejected: ['제외', s.bad],
 };
 
-export function Summary({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPick: (id: string) => void }) {
+export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
   const hold = r.plans.find((p) => p.id === r.benchmark_id)!;
   const m = plan.metrics, b = hold.metrics;
   const end = r.family.assumptions.base_year + r.family.assumptions.horizon;
@@ -46,22 +46,6 @@ export function Summary({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
           {plan.findings.some((f) => f.level === 'info') && <><h3 style={{ marginTop: 20 }}>갖춰야 할 조건</h3><ul className={s.list}>{plan.findings.filter((f) => f.level === 'info').map((f) => <li key={f.message}>{f.message}{f.law && ` (${f.law})`}</li>)}</ul></>}
         </section>
       )}
-
-      <section className={s.section}>
-        <h2>목적별 전략</h2>
-        <div className={s.scroll}><table className={s.table}>
-          <thead><tr><th>목적</th><th style={{ textAlign: 'left' }}>전략</th><th>세금 차이</th><th>순자산 차이</th><th>판정</th></tr></thead>
-          <tbody>{r.recommendations.map((x) => {
-            const p = r.plans.find((q) => q.id === x.plan_id);
-            return (
-              <tr key={x.slot} data-on={p?.id === plan.id}>
-                <td>{x.title}</td>
-                <td style={{ textAlign: 'left', whiteSpace: 'normal', minWidth: 260 }}>{p ? <button onClick={() => onPick(p.id)}>{p.name}</button> : '-'}</td>
-                <td>{p ? signed(p.metrics.tax_vs_hold) : '-'}</td><td>{p ? signed(p.metrics.wealth_vs_hold) : '-'}</td>
-                <td style={{ whiteSpace: 'normal', minWidth: 120 }}>{x.verdict}</td>
-              </tr>);
-          })}</tbody></table></div>
-      </section>
 
       <section className={s.section}>
         <h2>가족 순자산 전망</h2>
@@ -305,7 +289,7 @@ export function Corporate() {
   );
 }
 
-function LawApi() {
+export function LawApi() {
   const [x, setX] = useState<LawStatus | null>(null);
   useEffect(() => { getLawStatus().then(setX).catch(() => setX(null)); }, []);
   if (!x) return null;

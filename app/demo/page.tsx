@@ -1,8 +1,5 @@
-import type { Metadata } from 'next';
-import Workspace from '@/components/succession/Workspace';
+import Overview from '@/components/planner/Overview';
 
-export const metadata: Metadata = { title: 'KYN — 자산승계 엔진 데모 (합성 데이터)' };
-
-export default function DemoPage() {
-  return <Workspace />;
+export default function Page() {
+  return <Overview />;
 }
