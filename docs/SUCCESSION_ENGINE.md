@@ -29,7 +29,7 @@ npm run dev      # 화면과 계산 서버를 함께 켠다. http://localhost:30
 
 1. 백엔드를 Python 3.13 서버에 올리고 `KYN_API_TOKEN`에 긴 임의 문자열을 넣는다. 토큰이 없으면 외부 요청을 모두 거절한다.
 2. Next.js 서버에 `KYN_BACKEND_URL`과 같은 `KYN_API_TOKEN`을 넣는다. `NEXT_PUBLIC_`을 붙이면 브라우저에 노출된다.
-3. 백엔드 프로세스는 하나만 띄운다. 작업과 결과가 프로세스 메모리에 있다.
+3. 혼자 쓸 때는 백엔드 프로세스 하나면 된다(작업과 결과가 메모리에 있다). 서버로 띄울 때는 `docker compose up --build`: Redis 대기열과 작업자가 따로 돈다. 값은 `infrastructure/env.example` 참고.
 4. 기존 `/calc/*`, `/scenario/*` 경로는 인증이 없다. 리버스 프록시에서 `/v3/`만 연다.
 
 ## 구성

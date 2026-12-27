@@ -1,0 +1,34 @@
+# docker compose up --build
+# 값은 .env에 둔다(infrastructure/env.example 참고). 바깥에는 화면(3000)만 열린다.
+services:
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/web.Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+    environment:
+      KYN_BACKEND_URL: http://api:8010
+      KYN_API_TOKEN: ${KYN_API_TOKEN:?KYN_API_TOKEN을 정해 주세요}
+      KYN_PUBLIC_DEMO: ${KYN_PUBLIC_DEMO:-0}
+    ports: ["3000:3000"]
+    depends_on: [api]
+  api:
+    build: { context: ., dockerfile: infrastructure/api.Dockerfile }
+    environment: &engine
+      KYN_API_TOKEN: ${KYN_API_TOKEN:?}
+      KYN_REDIS_URL: redis://queue:6379/0
+      KYN_JOB_KEY: ${KYN_JOB_KEY:?KYN_JOB_KEY를 정해 주세요}
+    depends_on: [queue]
+  worker:
+    build: { context: ., dockerfile: infrastructure/api.Dockerfile }
+    command: ["python", "-m", "app.worker"]
+    environment: *engine
+    depends_on: [queue]
+    restart: unless-stopped
+    stop_grace_period: 5m
+  queue: # 디스크에 쓰지 않는다. 꺼지면 대기 중이던 계산은 사라진다
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    tmpfs: [/data]
