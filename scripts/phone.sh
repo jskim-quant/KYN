@@ -1,8 +1,28 @@
 #!/bin/bash
-# 같은 와이파이의 휴대폰에서 KYN을 연다: npm run phone
+# KYN을 켠다. 화면과 계산 서버를 함께 켜고, 같은 와이파이의 휴대폰에서도 열 수 있다.
+#   npm run phone  완성본으로 켠다 (빠름)
+#   npm run dev    코드를 고치면 바로 반영되는 개발용
 # 계산 서버는 이 컴퓨터 안에서만 열고, 화면만 와이파이에 연다. 끝낼 때는 Ctrl+C.
 set -e
 cd "$(dirname "$0")/.."
+MODE="${1:-start}"
+
+# 이 폴더에서 켜 둔 예전 KYN만 끈다. 같은 컴퓨터의 다른 앱은 건드리지 않는다.
+# 끄지 않으면 새 버전이 다른 포트로 밀려나 예전 화면을 계속 보게 된다.
+if command -v lsof >/dev/null 2>&1; then
+  HERE="$(pwd -P)"
+  for p in 3000 3001 3002 8000 8010 8011; do
+    for pid in $(lsof -nP -ti "tcp:$p" -sTCP:LISTEN 2>/dev/null || true); do
+      dir="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+      if [ "$dir" = "$HERE" ] || [ "$dir" = "$HERE/backend" ]; then
+        echo "전에 켜 둔 KYN(포트 $p)을 끄고 새로 켜요."
+        kill "$pid" 2>/dev/null || true
+      fi
+    done
+  done
+  sleep 1
+fi
+
 # 다른 프로그램이 쓰는 포트는 피한다
 busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null; }
 free() { local p="$1"; while busy "$p"; do p=$((p + 1)); done; echo "$p"; }
@@ -27,8 +47,11 @@ fi
 "$VENV/bin/python" -m pip install -q --disable-pip-version-check -r backend/requirements.txt
 [ -d node_modules ] && [ node_modules -nt package-lock.json ] || { npm install --no-audit --no-fund; touch node_modules; }
 
-echo "화면을 만들고 있어요. 1분쯤 걸려요."
-npx next build >/tmp/kyn-build.log 2>&1 || { tail -30 /tmp/kyn-build.log; exit 1; }
+if [ "$MODE" = start ]; then
+  echo "화면을 만들고 있어요. 1분쯤 걸려요."
+  rm -rf .next
+  npx next build >/tmp/kyn-build.log 2>&1 || { tail -30 /tmp/kyn-build.log; exit 1; }
+fi
 
 # 토큰을 정해 두었다면 두 서버가 같은 값을 쓰게 한다
 TOKEN="$(sed -n 's/^KYN_API_TOKEN=//p' .env.local | tail -1 | tr -d "\"'\r")"
@@ -51,4 +74,8 @@ echo "이 컴퓨터에서는:  http://localhost:$PORT"
 echo "휴대폰과 이 컴퓨터가 같은 와이파이에 있어야 해요. 끝낼 때는 Ctrl+C."
 
 command -v caffeinate >/dev/null 2>&1 && caffeinate -i -w $$ &
-KYN_PUBLIC_DEMO=1 KYN_BACKEND_URL="http://127.0.0.1:$API_PORT" npx next start -H 0.0.0.0 -p "$PORT"
+# 준비되면 이 컴퓨터의 브라우저를 연다
+if command -v open >/dev/null 2>&1 && [ -z "$KYN_NO_OPEN" ]; then
+  (for _ in $(seq 60); do busy "$PORT" && break; sleep 0.5; done; open "http://localhost:$PORT/dashboard") &
+fi
+KYN_PUBLIC_DEMO=1 KYN_BACKEND_URL="http://127.0.0.1:$API_PORT" npx next "$MODE" -H 0.0.0.0 -p "$PORT"
