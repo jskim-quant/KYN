@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "KYN",
+    "slug": "kyn",
+    "scheme": "kyn",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "ios": { "bundleIdentifier": "app.kyn.family", "supportsTablet": true, "config": { "usesNonExemptEncryption": false } },
+    "android": { "package": "app.kyn.family", "allowBackup": false, "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#1B2A41" } },
+    "web": { "bundler": "metro", "output": "single" },
+    "plugins": ["expo-router", "expo-secure-store"]
+  }
+}
