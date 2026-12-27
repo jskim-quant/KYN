@@ -11,6 +11,7 @@ import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/comp
 import r from '@/components/succession/succession.module.css';
 import GenerationMap, { generationTotals } from './GenerationMap';
 import { Num } from './FamilyStep';
+import { Running } from './Finder';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 
@@ -50,6 +51,7 @@ export default function StrategyStep() {
 
   return (
     <>
+      {p.stage ? <Running /> : <>
       <h1>{!res ? '누구에게 넘기고 싶으세요?' : good ? `더 나은 방법 ${good}가지를 찾았어요` : '지금은 그대로 두는 게 나아요'}</h1>
       {!res && <p className={s.lead}>받을 사람과 팔아도 되는 자산만 정하세요. 조합은 저희가 계산하고, 그대로 두는 것보다 나을 때만 추천해요.</p>}
 
@@ -59,10 +61,10 @@ export default function StrategyStep() {
             <button type="button" className={s.quiet} onClick={() => setEditing(true)}>조건 바꾸기</button></span></div>)}
 
       {showRules && <div className={s.bar}>
-        <button type="button" className={s.primary} disabled={!!p.stage} onClick={() => p.run()}>{p.stage ? '계산하고 있어요' : res ? '다시 계산하기' : '줄일 방법 찾기'}</button>
-        <span className={s.note} role="status">{p.stage ? `${p.stage} 중이에요. 1분쯤 걸리고, 다른 화면을 봐도 계속 계산해요.` : ''}</span>
+        <button type="button" className={s.primary} disabled={!!p.stage} onClick={() => { void p.run(); window.scrollTo({ top: 0 }); }}>{res ? '다시 계산하기' : '줄일 방법 찾기'}</button>
       </div>}
       {done && !p.fresh && <p className={s.caution}>조건이 바뀌었어요. 다시 계산하면 전략을 고를 수 있어요.</p>}
+      </>}
 
       {res && plan && (<div style={p.fresh ? undefined : { opacity: 0.55 }}>
         <section className={s.section}>
@@ -99,7 +101,7 @@ export default function StrategyStep() {
         </div>
 
         <div className={s.dock}>
-          <p><b>{call(plan)}</b><span>{isHold ? '할 일이 없어요' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 돈이 모자랄 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
+          <p><b>{call(plan)}</b><span>{isHold ? '그대로 두면 할 일이 없어요. 위에서 다른 방법을 골라 보세요' : plan.status !== 'beneficial' ? '그대로 두는 것보다 낫지 않아 고를 수 없어요' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 돈이 모자랄 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
           <div className={s.chips}>
             <button type="button" className={s.primary} disabled={isHold || !p.fresh || plan.status !== 'beneficial'} onClick={async () => {
               const old = p.selection;

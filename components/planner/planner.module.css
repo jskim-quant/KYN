@@ -17,6 +17,12 @@
 .page h3 { font-size: 15px; font-weight: 700; margin: 0; }
 .lead { color: var(--ink-soft); max-width: 42em; margin: 12px 0 0; }
 .note { color: var(--ink-soft); font-size: 13px; margin: 4px 0 0; }
+.busy { overflow: hidden; }
+.busy i { width: 35%; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.choice { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 20px 32px; }
+.choice .answer { flex: 1 1 380px; }
+.choice .answer > b { font-size: 24px; }
 .section { margin-top: 16px; background: var(--bg); padding: 28px 32px 32px; }
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; }
 .page :is(button, input, select, summary, a):focus-visible { outline: 2px solid var(--hold); outline-offset: 2px; }
@@ -160,6 +166,9 @@ button.person { cursor: pointer; }
   .hero { margin-top: -24px; }
   .section, .year { margin-top: 10px; }
   .answer > b { font-size: 28px; }
+  .choice .answer { flex-basis: 100%; }
+  .choice .answer > b { font-size: 24px; }
+  .choice .primary { width: 100%; box-sizing: border-box; }
 
   /* 엄지로 누르는 크기, 그리고 iPhone이 입력칸을 확대하지 않는 글자 크기 */
   .small, .chip, .check, .pick select { min-height: 44px; }
@@ -212,5 +221,5 @@ button.person { cursor: pointer; }
   .taskBody .field { max-width: none; }
   .table :is(th, td) { padding-left: 8px; padding-right: 8px; }
 }
-@media (prefers-reduced-motion: reduce) { .person, .rest { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .person, .rest { transition: none; } .busy i { animation: none; width: 100%; opacity: .4; } }
 @media print { .top, .strip, .dock, .bar { display: none; } .page { padding: 0; } }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';
 import type { Detail, PlanRow } from '@/lib/succession/types';
-import { GOAL, planName, soft, won } from '@/lib/succession/tone';
+import { atDeath, GOAL, planName, soft, won } from '@/lib/succession/tone';
 
 describe('화면 말투', () => {
   it('금액을 말하듯 적는다', () => {
@@ -17,6 +17,12 @@ describe('화면 말투', () => {
     const lines = Array.from(src.matchAll(/"([^"\n]*[가-힣]다(?:\.[^"\n]*)?)"/g)).map((m) => m[1]);
     expect(lines.length).toBeGreaterThan(60);
     expect(lines.map(soft).filter((x) => /[가-힣]다(?=[.:]|$)/.test(x))).toEqual([]);
+  });
+  it('거래가 없는 방법은 상속 때 할 일로 이름을 짓는다', () => {
+    const config = { spouse_share: 'none', installment: true, bridge_loan: true };
+    const p = { id: 'a', name: '보유', steps: [], config } as unknown as PlanRow;
+    expect(planName(p, {}, {}, 'hold')).toBe('상속 때 자녀에게 바로 넘기기, 상속세는 담보대출로 내기');
+    expect(atDeath({ spouse_share: 'legal', installment: true, bridge_loan: false })).toEqual([]);
   });
   it('목적 이름이 서버와 맞는다', () => {
     const src = readFileSync('backend/app/succession/optimize.py', 'utf8') + readFileSync('backend/app/succession/service.py', 'utf8');

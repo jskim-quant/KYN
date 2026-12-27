@@ -5,6 +5,7 @@ import { generations, netWorth } from '@/lib/planner/family';
 import { won } from '@/lib/succession/tone';
 import { josa, tasks } from '@/lib/planner/tasks';
 import GenerationMap from './GenerationMap';
+import { FindButton } from './Finder';
 import { usePlanner } from './Provider';
 import Table from '@/components/succession/Table';
 import s from './planner.module.css';
@@ -75,7 +76,8 @@ function NextStep() {
     : p.selection && p.selection.family_key !== p.key ? ['가족·자산이 바뀌었어요', '고른 계획은 바뀌기 전 값으로 계산했어요. 다시 계산해서 계획이 그대로 맞는지 확인해 주세요.', '/plan', '다시 계산하기']
       : p.selection && todo.length ? [`다음 할 일: ${todo[0].title}`, `${todo[0].year}년 예정. 남은 일은 ${todo.length}가지예요.`, '/execute', '실행 계획 보기']
         : p.selection ? ['계획한 일을 모두 마쳤어요', '가족이나 자산이 달라지면 입력을 고치고 다시 계산하세요.', '/execute', '실행 계획 보기']
+          : p.stage ? ['줄일 방법을 찾고 있어요', '보통 1분 안에 끝나요.', '/plan', '진행 상황 보기']
           : p.fresh ? ['비교가 끝났어요', '하나만 고르면 해마다 할 일로 정리해 드려요.', '/plan', '전략 고르기']
-            : ['이 세금, 줄일 수 있을까요?', '증여, 매매, 대여, 가족법인을 섞어 보고 그대로 두는 것과 비교해요.', '/plan', '줄일 방법 찾기'];
-  return <div className={s.next}><div><b>{head}</b><p>{body}</p></div><Link href={`${p.base}${to}`} className={s.primary}>{act}</Link></div>;
+            : ['이 세금, 줄일 수 있을까요?', '증여, 매매, 대여, 가족법인을 섞어 보고 그대로 두는 것과 비교해요.', '/plan', ''];
+  return <div className={s.next}><div><b>{head}</b><p>{body}</p></div>{act ? <Link href={`${p.base}${to}`} className={s.primary}>{act}</Link> : <FindButton go={to} />}</div>;
 }

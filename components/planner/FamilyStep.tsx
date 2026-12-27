@@ -1,10 +1,10 @@
 'use client';
-import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import type { Asset, Corporation, Family, Holding, Member } from '@/lib/succession/types';
 import { EOK, eok } from '@/lib/succession/format';
 import { netWorth, removeParty, type Issue } from '@/lib/planner/family';
 import GenerationMap from './GenerationMap';
+import { FindButton } from './Finder';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 
@@ -141,7 +141,7 @@ export default function FamilyStep() {
         {check.length > 0 && <Issues xs={check} />}
         <div className={s.bar}>
           {p.dirty && <button type="button" className={s.plain} disabled={p.saving} onClick={() => p.save()}>{p.saving ? '저장 중' : '저장하기'}</button>}
-          {!block.length && <Link href={`${p.base}/plan`} className={s.primary}>줄일 방법 찾기</Link>}
+          {!block.length && <FindButton go="/plan" />}
         </div>
       </section>
     </>

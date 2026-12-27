@@ -1,8 +1,9 @@
 'use client';
 import Link from 'next/link';
 import { eok, pct } from '@/lib/succession/format';
-import { soft, won } from '@/lib/succession/tone';
+import { atDeath, soft, won } from '@/lib/succession/tone';
 import { tasks, type Task } from '@/lib/planner/tasks';
+import { FindButton, Picker, Running } from './Finder';
 import { usePlanner } from './Provider';
 import Table from '@/components/succession/Table';
 import s from './planner.module.css';
@@ -15,11 +16,13 @@ const dday = (iso: string) => { const now = new Date(); const n = Math.round((Da
 export default function ExecuteStep() {
   const p = usePlanner();
   const x = p.selection;
+  if (!x && p.stage) return <Running />;
+  if (!x && p.fresh) return <Picker />;
   if (!x) return (
     <>
       <h1>아직 고른 방법이 없어요</h1>
-      <p className={s.lead}>하나만 고르면 할 일, 준비할 서류, 신고 기한을 정리해 드려요.</p>
-      <div className={s.bar}><Link href={`${p.base}/plan`} className={s.primary}>{p.fresh ? '방법 고르기' : '줄일 방법 찾기'}</Link></div>
+      <p className={s.lead}>먼저 줄일 방법을 찾고, 하나를 고르면 할 일과 서류, 신고 기한이 여기에 나와요.</p>
+      <div className={s.bar}><FindButton /></div>
     </>);
   const all = tasks(x);
   const firm = all.filter((t) => !t.conditional), waits = all.filter((t) => t.conditional);
@@ -29,18 +32,20 @@ export default function ExecuteStep() {
   const info = x.plan.findings.filter((f) => f.level === 'info');
   const years = Array.from(new Set(firm.map((t) => t.year)));
   const tax = all.reduce((a, t) => a + (t.conditional ? 0 : t.dues.reduce((q, d) => q + d.amount, 0)), 0);
+  const heir = atDeath(x.plan.config);
   const stale = x.family_key !== p.key;
   return (
     <>
       <div className={s.hero}>
-      <h1 data-text>{next ? (next.conditional ? <><span>지금 할 일은 끝났어요</span>조건이 맞을 때까지 기다려요</> : <><span>{next.year}년, 다음 할 일</span>{next.title}</>) : '계획한 일을 모두 마쳤어요'}</h1>
-      <p className={s.lead}>다 마치면 그대로 둘 때보다 세금은 평균 {won(-x.metrics.tax_vs_hold)} 줄고, 순자산은 {won(x.metrics.wealth_vs_hold)} 늘 것으로 예상해요.</p>
-      <div className={s.meter} role="progressbar" aria-label="마친 일" aria-valuemin={0} aria-valuemax={all.length} aria-valuenow={done}><i style={{ width: `${(done / Math.max(1, all.length)) * 100}%` }} /></div>
-      <p className={s.note}>{all.length}개 중 {done}개 마쳤어요</p>
+      <h1 data-text>{next ? (next.conditional ? <><span>지금 할 일은 끝났어요</span>조건이 맞을 때까지 기다려요</> : <><span>{next.year}년, 다음 할 일</span>{next.title}</>) : all.length ? '계획한 일을 모두 마쳤어요' : <><span>지금 할 거래는 없어요</span>상속 때 이렇게 하면 돼요</>}</h1>
+      <p className={s.lead}>{all.length ? '다 마치면' : '이렇게 하면'} 그대로 둘 때보다 세금은 평균 {won(-x.metrics.tax_vs_hold)} 줄고, 순자산은 {won(x.metrics.wealth_vs_hold)} 늘 것으로 예상해요.</p>
+      {!all.length && <ul className={s.list}>{heir.map((q) => <li key={q.short}>{q.text}</li>)}</ul>}
+      {all.length > 0 && <><div className={s.meter} role="progressbar" aria-label="마친 일" aria-valuemin={0} aria-valuemax={all.length} aria-valuenow={done}><i style={{ width: `${(done / Math.max(1, all.length)) * 100}%` }} /></div>
+      <p className={s.note}>{all.length}개 중 {done}개 마쳤어요</p></>}
       {stale && <div className={s.caution}><b>가족·자산이 바뀌었어요.</b> 실행하기 전에 <Link href={`${p.base}/plan`} style={{ textDecoration: 'underline' }}>다시 계산</Link>해 주세요.</div>}
 
       <dl className={s.facts}>
-        <div><dt>거래하며 낼 세금</dt><dd>{won(tax)}</dd><small>예상 금액</small></div>
+        {all.length > 0 && <div><dt>거래하며 낼 세금</dt><dd>{won(tax)}</dd><small>예상 금액</small></div>}
         <div><dt>상속세 낼 돈이 모자랄 확률</dt><dd>{pct(x.metrics.p_shortfall)}</dd><small>{x.metrics.max_gap > 1e6 ? `모자란 돈은 평균 ${won(x.metrics.max_gap)}` : ''}</small></div>
       </dl>
       </div>
@@ -59,6 +64,7 @@ export default function ExecuteStep() {
       {info.length > 0 && <section className={s.section}><h2>꼭 지켜 주세요</h2><ul className={s.list}>{info.map((f) => <li key={f.message}>{soft(f.message)}{f.law && ` (${f.law})`}</li>)}</ul></section>}
       <section className={s.section}>
         <h2>상속이 일어나면</h2>
+        {all.length > 0 && heir.length > 0 && <><p className={s.lead} style={{ marginTop: 8 }}>예상 금액은 상속 때 이렇게 하는 것으로 계산했어요.</p><ul className={s.list}>{heir.map((q) => <li key={q.short}>{q.text}</li>)}</ul></>}
         <p className={s.lead} style={{ marginTop: 8 }}>사망한 달의 말일부터 {x.filing.inheritance_months}개월 안에 상속세를 신고해요. 사망한 사람이나 상속인이 외국에 살면 {x.filing.inheritance_months_abroad}개월이에요. 이 계획은 그때 다시 계산해야 해요.</p>
       </section>
       <div className={s.bar}>

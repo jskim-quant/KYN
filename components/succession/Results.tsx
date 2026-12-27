@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Analysis, CorpResult, PlanRow, StoppingResult, Transaction } from '@/lib/succession/types';
 import { getLawStatus, runCorporate, runStopping, type LawStatus } from '@/lib/succession/api';
 import { EOK, eok, KIND_LABEL, pct, RULE_STATUS, signed, TAX_LABEL } from '@/lib/succession/format';
-import { plainCase, planName, soft, won } from '@/lib/succession/tone';
+import { atDeath, plainCase, planName, soft, won } from '@/lib/succession/tone';
 import { FanCompare, Ownership, TradeOff, TransactionGraph, type GraphEdge } from './charts';
 import Table from './Table';
 import s from './succession.module.css';
@@ -37,6 +37,11 @@ export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
           {plan.findings.some((f) => f.level === 'info') && <><h3 style={{ marginTop: 20 }}>꼭 지켜야 할 것</h3><ul className={s.list}>{plan.findings.filter((f) => f.level === 'info').map((f) => <li key={f.message}>{soft(f.message)}{f.law && ` (${f.law})`}</li>)}</ul></>}
         </section>
       )}
+
+      {atDeath(plan.config).length > 0 && <section className={s.section}>
+        <h2>상속 때는 이렇게 하는 것으로 계산했어요</h2>
+        <ul className={s.list}>{atDeath(plan.config).map((q) => <li key={q.short}>{q.text}</li>)}</ul>
+      </section>}
 
       <section className={s.section}>
         <h2>가족 순자산은 이렇게 변해요</h2>

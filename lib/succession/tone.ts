@@ -27,6 +27,17 @@ export function soft(text: string): string {
   });
 }
 
+/** 계산이 가정한 상속 때의 분할과 납부 방법. 법정비율대로 나누고 나눠 내는 것이 기본값이다. */
+export function atDeath(c?: PlanRow['config']): { short: string; text: string }[] {
+  if (!c) return [];
+  const out: { short: string; text: string }[] = [];
+  if (c.spouse_share === 'none') out.push({ short: '상속 때 자녀에게 바로 넘기기', text: '배우자는 받지 않고 자녀가 모두 상속받는 것으로 나눠요. 배우자가 살 집과 생활비는 따로 있어야 해요.' });
+  if (c.spouse_share === 'deduction_max') out.push({ short: '배우자는 공제 한도까지만 상속', text: '배우자는 세금이 공제되는 한도까지만 상속받고 나머지는 자녀가 받아요.' });
+  if (c.bridge_loan) out.push({ short: '상속세는 담보대출로 내기', text: '현금이 모자라면 부동산을 팔기 전에 담보대출부터 받아 상속세를 내요.' });
+  if (!c.installment) out.push({ short: '상속세 한 번에 내기', text: '상속세를 나눠 내지 않고 한 번에 내요.' });
+  return out;
+}
+
 /** 전략을 한눈에 읽히는 이름으로. 거래 내역이 없으면 원래 이름을 쓴다. */
 export function planName(p: PlanRow, detail: Record<string, Detail>, names: Record<string, string>, hold: string): string {
   if (p.id === hold) return '그대로 두기';
@@ -53,7 +64,7 @@ export function planName(p: PlanRow, detail: Record<string, Detail>, names: Reco
     }
   }
   const all = Object.values(say).map(([text, who]) => (who.length ? `${who.join('·')}에게 ${text}` : text));
-  if (!all.length) return p.name;
+  if (!all.length) return atDeath(p.config).map((x) => x.short).join(', ') || p.name;
   const wait = p.steps.some((x) => x.trigger) ? ' (조건부)' : '';
   return all.slice(0, 3).join(', ') + (all.length > 3 ? ` 외 ${all.length - 3}건` : '') + wait;
 }

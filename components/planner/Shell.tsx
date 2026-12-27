@@ -50,6 +50,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const p = usePlanner();
   const path = usePathname();
   const old = OLD.some((o) => path === o || path.startsWith(`${o}/`));
+  // 오류는 맨 위에 뜬다. 아래쪽에서 단추를 눌렀어도 놓치지 않게 올려 준다
+  useEffect(() => { if (p.error) window.scrollTo({ top: 0 }); }, [p.error]);
   // 예전 화면에서 고친 구성원·자산을 새 화면이 다시 읽게 한다
   const wasOld = useRef(old);
   useEffect(() => { if (wasOld.current && !old) window.location.reload(); wasOld.current = old; }, [old]);
