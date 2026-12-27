@@ -9,18 +9,23 @@ MODE="${1:-start}"
 
 # 이 폴더에서 켜 둔 예전 KYN만 끈다. 같은 컴퓨터의 다른 앱은 건드리지 않는다.
 # 끄지 않으면 새 버전이 다른 포트로 밀려나 예전 화면을 계속 보게 된다.
+HERE="$(pwd -P)"
+OLD="$(pgrep -f "$HERE/node_modules/.*next" 2>/dev/null || true)"
 if command -v lsof >/dev/null 2>&1; then
-  HERE="$(pwd -P)"
   for p in 3000 3001 3002 8000 8010 8011; do
     for pid in $(lsof -nP -ti "tcp:$p" -sTCP:LISTEN 2>/dev/null || true); do
       dir="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
-      if [ "$dir" = "$HERE" ] || [ "$dir" = "$HERE/backend" ]; then
-        echo "전에 켜 둔 KYN(포트 $p)을 끄고 새로 켜요."
-        kill "$pid" 2>/dev/null || true
-      fi
+      if [ "$dir" = "$HERE" ] || [ "$dir" = "$HERE/backend" ]; then OLD="$OLD $pid"; fi
     done
   done
-  sleep 1
+fi
+if [ -n "${OLD// /}" ]; then
+  echo "전에 켜 둔 KYN을 끄고 새로 켜요."
+  kill $OLD 2>/dev/null || true
+  sleep 2
+fi
+if curl -s --noproxy '*' -m 4 "http://localhost:${PORT:-3000}/" 2>/dev/null | grep -q "<title>KYN"; then
+  echo "예전 KYN이 아직 켜져 있어요. 그 터미널 창에서 Ctrl+C를 누르거나 창을 닫고 다시 켜 주세요."; exit 1
 fi
 
 # 다른 프로그램이 쓰는 포트는 피한다

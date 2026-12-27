@@ -5,9 +5,7 @@
 ## 실행
 
 ```bash
-cd backend && pip install -r requirements.txt && uvicorn app.main:app --port 8000
-# 다른 터미널
-npm install && npm run dev      # http://localhost:3000/demo (로그인 없이 합성 데이터)
+npm run dev      # 화면과 계산 서버를 함께 켠다. http://localhost:3000/demo (로그인 없이 합성 데이터)
 ```
 
 로그인한 뒤에는 `/dashboard`가 저장된 가족·자산을 불러온다.
