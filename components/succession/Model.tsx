@@ -138,7 +138,8 @@ export function Optimal({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
   const ok = r.plans.filter((p) => p.status !== 'rejected');
   const score = (p: PlanRow) => p.metrics.wealth_mean - m.risk_aversion * Math.max(p.metrics.es95, 0) - m.liquidity_aversion * p.metrics.max_gap;
   const hold = r.plans.find((p) => p.id === r.benchmark_id)!;
-  const rows = [...ok].sort((a, b) => score(b) - score(a)).slice(0, 8);
+  // 대출 금액 같은 세부만 다른 방법은 가장 나은 것 하나만 보여 준다
+  const rows = [...ok].sort((a, b) => score(b) - score(a)).filter((p, i, xs) => xs.findIndex((q) => name(q) === name(p)) === i).slice(0, 8);
   [hold, plan].forEach((p) => { if (!rows.includes(p)) rows.push(p); });
   const drop = Object.entries(r.meta.pruned).sort((a, b) => b[1] - a[1]);
   const within = r.meta.stage1_limit;
