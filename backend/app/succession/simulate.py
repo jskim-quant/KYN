@@ -122,8 +122,9 @@ class Result:
 
 class Simulator(CapitalMixin):
     def __init__(self, fam: Family, market: Market, rules: RuleBook, check: bool = False,
-                 collect_log: bool = False, track: bool = False):
+                 collect_log: bool = False, track: bool = False, explain: bool = False):
         self.fam, self.mk, self.rb, self.check, self.collect, self.track = fam, market, rules, check, collect_log, track
+        self.explain = explain
         self.a = fam.assumptions
         self.N, self.T = market.n, self.a.horizon
         self.nm, self.nk = len(fam.members), len(fam.assets) + 1
@@ -135,6 +136,8 @@ class Simulator(CapitalMixin):
         col = lambda f, pf: np.array([float(f(x)) for x in fam.assets] + [pf])
         self.rent0, self.exp0 = col(lambda x: x.annual_rent, 0), col(lambda x: x.annual_expense, 0)
         self.hold0 = col(lambda x: x.annual_holding_tax or 0, 0)
+        self.home = np.array([x.kind == AssetKind.HOME for x in fam.assets] + [False])
+        self.auto = [k for k, x in enumerate(fam.assets) if x.is_real_estate and x.annual_holding_tax is None and (x.official_price or x.official_building)]
         self.lrate = col(lambda x: x.loan_rate, 0)
         self.yld = col(lambda x: x.income_yield if x.kind == AssetKind.FINANCIAL else 0, self.a.portfolio_yield)
         self.sellc = col(lambda x: x.selling_cost, .003)
@@ -195,6 +198,8 @@ class Simulator(CapitalMixin):
         self.short, self.forced = np.zeros(N, bool), np.zeros(N, bool)
         self.gap = z()
         self.flow: dict[str, np.ndarray] = {}
+        self.steps: list[dict] = []  # explain일 때 세금 계산 과정
+        self.calc: dict = {}
         self.cash_by = np.zeros((self.T + 1, self.E))
         self.gifts: list[Gift] = []
         self.done = [np.zeros(N, bool) for _ in plan.actions]
@@ -322,6 +327,9 @@ class Simulator(CapitalMixin):
         self._note("corporate_cost", e, -amount)
 
     def _record(self, act: str, src: int | None, dst: int | None, asset: int | None, mask: np.ndarray, **values):
+        if self.explain and self.calc and mask.any() and src is not None and np.any(np.asarray(values.get("cgt", 0)) > 0):
+            self._step("cgt", src, dst, self.calc, asset)
+        self.calc = {}
         if not self.collect or not mask.any():
             return
         row = {"kind": act, "year": self.a.base_year + self.t, "t": self.t,
@@ -354,6 +362,68 @@ class Simulator(CapitalMixin):
         r = self.p["gift_carryover_basis"]
         return r["years"] if a < self.nk else r.get("share_years", 0)
 
+    def _homes(self, i: int) -> np.ndarray:
+        """본인과 배우자가 가진 주택 수"""
+        own = self.units[:self.nk][self.home][:, [i, *([self.sp[i]] if self.sp[i] is not None else [])]].sum(1)
+        return (own > 1e-9).sum(0)
+
+    def _resided(self, a: int, i: int) -> float:
+        """거주기간은 처음 소유자와 그 배우자에게만 인정한다. 새로 받은 사람의 거주 여부는 알 수 없다."""
+        x = self.fam.assets[a]
+        first = {self.e[h.owner_id] for h in x.holdings}
+        mine = i in first or (self.sp[i] is not None and self.sp[i] in first)
+        return x.resided_years + (self.t if x.resident else 0) if mine else 0
+
+    def _auto_holding(self) -> np.ndarray:
+        """공시가격에서 계산한 재산세와 종합부동산세. 공시가격은 시장가격과 같은 비율로 변한다고 본다."""
+        out = np.zeros((self.E, self.N))
+        if not self.auto:
+            return out
+        p, c = self.p, self.p["comprehensive_home"]
+        land = {k: np.zeros((self.E, self.N)) for k in ("aggregate", "separate")}
+        own, lived, count, zone = (np.zeros((self.E, self.N)) for _ in range(4))
+        for k in self.auto:
+            x, grow, u = self.fam.assets[k], self.mk.index[k, self.t], self.units[k]
+            value = (x.official_price or 0) * grow
+            if x.kind == AssetKind.HOME:
+                out += u * tax.property_tax("home", value, p)
+                own += u * value
+                first = [self.e[h.owner_id] for h in x.holdings]
+                lived[first] += u[first] * value * x.resident
+                count += u > 1e-9
+                zone += (u > 1e-9) * x.regulated_area
+                continue
+            for e in range(self.E):
+                if u[e].any():
+                    out[e] += tax.property_tax(x.land_class, u[e] * value, p) + tax.property_tax("building", u[e] * (x.official_building or 0) * grow, p)
+            if x.land_class in land:
+                land[x.land_class] += u * value
+        for k, v in land.items():
+            out += tax.comprehensive_land_tax(k, v, p)
+        if not own.any():
+            return out
+        out[self.nm:] += own[self.nm:] * np.where(count[self.nm:] >= 3, c["corporate_heavy"], c["corporate"]) * c["ratio"] * (1 + c["rural"])
+        tier = lambda v, cuts, rates: np.select([v >= x for x in cuts[::-1]], rates[::-1], 0.0)
+        for i in range(self.nm):
+            if not own[i].any():
+                continue
+            j, homes = self.sp[i], self._homes(i)
+            pair = own[i] + (own[j] if j is not None else 0)
+            here = (lived[i] + (lived[j] if j is not None else 0)) > 0
+            k = next(q for q in self.auto if self.home[q] and self.units[q, i].any())
+            stay, held = self._resided(k, i), self.t - self.acq[k, i]
+            credit = tier(np.float64(self.age0[i] + self.t), (60, 65, 70), c["age_credit"]) + np.maximum(
+                tier(held, (5, 10, 15), c["hold_credit"]), tier(np.float64(stay), (5, 10, 15), c["reside_credit"]))
+            single = tax.comprehensive_home_tax(pair, np.where(here, c["one_resident"], c["one_absent"]), False, False, credit, p)
+            each = np.where(here, c["joint_resident"], c["joint_absent"])
+            split = sum(tax.comprehensive_home_tax(own[q], each, False, False, 0.0, p) for q in (i, j) if q is not None)
+            both = (own[j] > 0) if j is not None else np.zeros(self.N, bool)
+            one = np.where(pair > c["one_threshold"], np.where(both, np.minimum(single, split), single), 0) * np.divide(own[i], pair, out=np.zeros(self.N), where=pair > 0)
+            ded = c["other_base"] + c["other_resident"] * np.divide(lived[i], own[i], out=np.zeros(self.N), where=own[i] > 0)
+            many = np.where(own[i] > c["other_threshold"], tax.comprehensive_home_tax(own[i], ded, (count[i] >= 3) | (zone[i] > 0), count[i] >= 3, 0.0, p), 0)
+            out[i] += np.where(homes <= 1, one, many)
+        return out
+
     def _corp_tax(self, c: int, income: np.ndarray) -> np.ndarray:
         return tax.corporate_tax(income, self.p, self.small[c - self.nm])
 
@@ -368,8 +438,14 @@ class Simulator(CapitalMixin):
         if a >= self.nk:
             f = lambda b, y: tax.share_transfer_tax(q * (unit_price - b) - cost, self.t - y, self.p, self.sme[a - self.nk])
         else:
-            f = lambda b, y: tax.capital_gains_tax(q * (unit_price - b) - cost, self.t - y, self.p,
-                                                   land_non_business=self.nbl[a])
+            self.calc = {}
+            if self.home[a]:
+                n, x = self._homes(i), self.fam.assets[a]
+                f = lambda b, y: tax.home_gains_tax(q * (unit_price - b) - cost, unit_price, q, self.t - y, self._resided(a, i), n,
+                                                    x.regulated_area, self.p, self.calc if self.explain else None)
+            else:
+                f = lambda b, y: tax.capital_gains_tax(q * (unit_price - b) - cost, self.t - y, self.p,
+                                                       land_non_business=self.nbl[a], steps=self.calc if self.explain else None)
         normal = f(self.basis[a, i], self.acq[a, i])
         within = self.t - self.gift_t[a, i] < self._carry_years(a)
         return np.where(within, np.maximum(normal, f(self.cbasis[a, i], self.cacq[a, i])), normal)
@@ -405,9 +481,17 @@ class Simulator(CapitalMixin):
             rate = np.where((age < 19) & (prev_amt + amount > s["minor_threshold"]), s["minor_over"], s["general"])
             mids = [q for q in self.par[r] if q in self.kids[d] or (self.sp[d] is not None and q in self.kids[self.sp[d]])]
             sur = rate * (np.any(self.alive[mids], axis=0) if mids else False)
+        out = calc * (1 + sur) * (1 - p["filing_credit"]["rate"])
         if record:
             self.gifts.append(Gift(d, r, t, rel[0], amount, base, ded, calc))
-        return calc * (1 + sur) * (1 - p["filing_credit"]["rate"])
+            if self.explain and t >= 0 and np.any(amount > 0):
+                self._step("gift", d, r, {"value": amount, "prior": prev, "deduction": ded, "base": prev + base, "gross": tax.estate_gift_tax(prev + base, p),
+                                          "prior_tax": tax.estate_gift_tax(prev, p), "skip": calc * sur, "tax": out})
+        return out
+
+    def _step(self, kind: str, src: int, dst: int | None, rows: dict, asset: int | None = None):
+        self.steps.append({"kind": kind, "year": self.a.base_year + self.t, "from": self.ids[src], "to": self.ids[dst] if dst is not None else None,
+                           "asset": self.aids[asset] if asset is not None else None, "rows": {k: float(np.mean(v)) for k, v in rows.items()}})
 
     # ── 연간 현금흐름 ───────────────────────────────────────
     def _flows(self):
@@ -416,7 +500,7 @@ class Simulator(CapitalMixin):
         idx, prev = self.mk.index[:, t], self.mk.index[:, t - 1]
         E, nk = self.E, self.nk
         rent = np.einsum("a,aen->en", (self.rent0 - self.exp0)[:nk] * infl, self.units[:nk])
-        hold = np.einsum("a,an,aen->en", self.hold0[:nk], idx, self.units[:nk])
+        hold = np.einsum("a,an,aen->en", self.hold0[:nk], idx, self.units[:nk]) + self._auto_holding()
         intr = sum(self.loan[k] * np.maximum(self.lrate[k] + dr, 0) for k in range(nk))
         yld = np.einsum("a,an,aen->en", (self.yld * self.mv0)[:nk], prev, self.units[:nk])
         fin = np.maximum(self.cash, 0) * np.maximum(a.cash_yield + dr, 0) + yld
@@ -466,7 +550,7 @@ class Simulator(CapitalMixin):
             nr = np.maximum(rent[i] - hold[i] - intr[i], 0)
             ti = m.taxable_income * infl * on
             t_rent = tax.income_tax(ti + nr, p) - tax.income_tax(ti, p)
-            t_fin = tax.financial_income_tax(f, ti + nr, p)
+            t_fin = tax.financial_income_tax(f, ti + nr, p, div_to[i])
             self.fin_y[i], self.ti_y[i] = f, ti + nr
             self._book("income", t_rent + t_fin)
             self._book("holding", hold[i])
@@ -854,7 +938,8 @@ class Simulator(CapitalMixin):
         ages = [self.age0[k] + self.t for k in kids]
         minor = sum((max(0, 19 - g) * self.alive[k] for k, g in zip(kids, ages)), z)
         elder = sum(((g >= 65) & self.alive[k] for k, g in zip(kids, ages)), z)
-        r = tax.inheritance_tax(net_estate=net, prior_all=pa, prior_heirs=ph, prior_base=pb, prior_tax=pt,
+        business, homes_ded, route = self._special_deductions(d, tv, mask)
+        r = tax.inheritance_tax(special=business + homes_ded, net_estate=net, prior_all=pa, prior_heirs=ph, prior_base=pb, prior_tax=pt,
                                 spouse_alive=s_alive & mask, spouse_received=np.maximum(net, 0) * s_share,
                                 spouse_legal=legal, spouse_prior_base=psb, n_children=self.alive[kids].sum(0) if kids else z,
                                 minor_years=minor, n_elderly=elder, has_descendant=desc, fin_assets=fin, p=self.p)
@@ -864,24 +949,36 @@ class Simulator(CapitalMixin):
         part = np.minimum(np.divide(np.maximum(net, 0), self.inh_amt[d], out=np.zeros(self.N), where=self.inh_amt[d] > 0), 1)
         credit = np.minimum(self.inh_tax[d] * part * rate, r["tax"])
         itax = (r["tax"] - credit) * mask
+        if self.explain and not prefix:
+            self._step("inheritance", d, None, {"estate": net, "prior": pa, "personal": r["base_deduction"], "spouse": r["spouse_deduction"], "financial": r["financial_deduction"],
+                                                "business": business, "cohabit": homes_ded, "deduction": r["deduction"], "base": r["tax_base"], "gross": r["gross_tax"],
+                                                "credit": r["gift_tax_credit"] + credit, "tax": itax})
         re_val = sum((own[a] for a in range(self.nk) if self.re[a]), z) * mask
         acq = re_val * self.p["acquisition"]["inheritance"]
 
+        if self.plan.in_kind and not prefix:
+            itax = itax - self._pay_in_kind(d, tv, itax, fin, sum(own), mask)
         cash, il_out, il_in, due = (self.cash[d] * mask, self.il[d] * mask, self.il[:, d] * mask, self.due[d] * mask)
         self.cash[d] -= cash
         self.il[d] -= il_out
         self.il[:, d] -= il_in
         self.due[d] -= due
         take = [(self.units[a, d] * mask, self.loan[a, d] * mask, self.dep[a, d] * mask) for a in range(self.A)]
+        old_basis = {a: self.basis[a, d].copy() for a in route}
         for h in range(self.nm):
             s = share[h] * mask
-            if h == d or not s.any():
+            if h == d or not (s.any() or any(h == x[0] for x in route.values())):
                 continue
             for a in range(self.A):
                 q, loan, dep = take[a]
+                g, basis = s, tv[a]
+                if a in route:  # 가업 주식과 함께 산 집은 그 상속인이 모두 받는다. 가업 주식은 부모의 취득가액을 물려받는다
+                    heir, ok, w = route[a]
+                    g = np.where(ok, float(h == heir), s) * mask
+                    basis = tv[a] * (1 - w) + old_basis[a] * w
                 if q.any():
-                    self._move(a, d, h, q * s, tv[a], self.t)
-                self._shift_debt(a, d, h, loan * s, dep * s)
+                    self._move(a, d, h, q * g, basis, self.t)
+                self._shift_debt(a, d, h, loan * g, dep * g)
             self.ilr[h] = np.where(il_out.any(1) & ~self.il[h].any(1), self.ilr[d], self.ilr[h])
             self.cash[h] += cash * s
             self.due[h] += due * s
@@ -900,6 +997,66 @@ class Simulator(CapitalMixin):
             self.il[i, i] = 0
         if before:
             self._assert_invariant(before, "inheritance")
+
+    def _special_deductions(self, d: int, tv: list, mask: np.ndarray):
+        """(가업상속공제, 동거주택공제, {자산: (받는 사람, 적용 경로, 취득가액 승계 비율)})"""
+        z, route = np.zeros(self.N), {}
+        business, home = z, z
+        year = self.a.base_year + self.t
+        for c in self.fam.corporations:
+            s = c.succession
+            if not s or not s.qualified or self.e[s.founder_id] != d or s.heir_id == s.founder_id:
+                continue
+            i, a, heir, r = self.e[c.id], self.x[equity(c.id)], self.e[s.heir_id], self.p["family_business"]
+            value = self.units[a, d] * tv[a]
+            cap = tax.family_business_cap(year - s.start_year, self.p)
+            ready = year - s.heir_since >= r["heir_years"] and self.age0[heir] + self.t >= r["heir_age"]
+            ok = mask & self.alive[heir] & (cap > 0) & ready & (value > 0) & (self.units[a, :self.nm].sum(0) >= r["family_share"])
+            ded = np.minimum(value * self._business_ratio(i, c), np.maximum(cap - business, 0)) * ok
+            business = business + ded
+            route[a] = (heir, ok, np.divide(ded, value, out=np.zeros(self.N), where=value > 0))
+        for a, x in enumerate(self.fam.assets):
+            if x.kind != AssetKind.HOME or not x.cohabit_heir or not x.cohabit_since or not self.units[a, d].any():
+                continue
+            heir, r = self.e[x.cohabit_heir], self.p["cohabiting_home"]
+            other = sum((self.units[k, heir] for k in range(self.nk) if self.home[k] and k != a), z)
+            ok = mask & self.alive[heir] & (year - x.cohabit_since >= r["years"]) & (self._homes(d) == 1) & (other < 1e-9) & (heir in self.kids[d])
+            home = home + np.clip(self.units[a, d] * tv[a] - self.loan[a, d], 0, r["cap"]) * ok
+            route[a] = (heir, ok, z)
+        return business, np.minimum(home, self.p["cohabiting_home"]["cap"]), route
+
+    def _business_ratio(self, i: int, c: Corporation) -> np.ndarray:
+        """법인 자산 중 가업에 쓰는 비율. 임대 부동산과 금융자산, 처음의 1.5배를 넘는 현금은 사업무관자산으로 본다."""
+        used, total = np.zeros(self.N), np.zeros(self.N)
+        for k in range(self.A):
+            v = self.units[k, i] * self.mv(k)
+            total = total + v
+            if k < self.PF and (self.kind[k] == AssetKind.BUSINESS or self.fam.assets[k].business_use):
+                used = used + v
+        cash = np.maximum(self.cash[i], 0)
+        return np.divide(used + np.minimum(cash, 1.5 * c.cash), total + cash, out=np.zeros(self.N), where=total + cash > 0)
+
+    def _pay_in_kind(self, d: int, tv: list, itax, fin, gross, mask) -> np.ndarray:
+        """물납. 빚과 보증금이 없고 혼자 가진 부동산만 통째로, 세금보다 비싸지 않은 것부터 넘긴다."""
+        r = self.p["payment_in_kind"]
+        land = [a for a in range(self.PF) if self.re[a] and not self.home[a]]
+        clean = {a: (self.units[a, d] > 1 - 1e-9) & (self.loan[a, d] + self.dep[a, d] < 1) for a in land}
+        value = sum((self.units[a, d] * tv[a] * clean[a] for a in land), np.zeros(self.N))
+        whole = np.maximum(gross + np.maximum(self.cash[d], 0), 1)
+        ok = mask & (value > r["min_share"] * whole) & (itax > r["min_tax"]) & (itax > fin)
+        left = np.maximum(np.minimum(itax * value / whole, itax - fin), 0) * ok
+        paid = np.zeros(self.N)
+        for a in sorted(land, key=lambda k: -float(np.mean(tv[k]))):
+            give = ok & clean[a] & (tv[a] <= left)
+            if not give.any():
+                continue
+            v = tv[a] * give
+            self._record("payment_in_kind", d, None, a, give, fraction=np.ones(self.N), market_value=self.mv(a), tax_value=tv[a], cash=np.zeros(self.N))
+            self.units[a, d] -= give
+            self.cost = self.cost + (self.mv(a) - tv[a]) * give  # 시가와 세법상 평가액의 차이
+            left, paid = left - v, paid + v
+        self._book("inheritance", paid)
+        return paid
 
     # ── 유동성 ──────────────────────────────────────────────
     def _resolve(self):
@@ -1021,7 +1178,7 @@ class Simulator(CapitalMixin):
                     extra[h] += profit * (1 - tax.dividend_exclusion(u, self.p))
                 elif profit.any():
                     self._pay_tax(h, "settle_corporate", tax.financial_income_tax(
-                        profit, np.full(self.N, float(self.fam.members[h].taxable_income)), self.p))
+                        profit, np.full(self.N, float(self.fam.members[h].taxable_income)), self.p, profit))
         order = [i for i in range(self.nm) if self.fam.generation(self.ids[i]) >= 1]
         for d in sorted(order, key=lambda i: -self.age0[i]):
             self._inherit(d, self.alive[d].copy(), "settle_")

@@ -32,7 +32,8 @@ RULES_BY_KIND = {
     "contribute": ["capital_increase", "unlisted_share_valuation", "share_transfer", "capital_gains", "acquisition"],
     "capital_reduction": ["capital_reduction", "unlisted_share_valuation", "financial_income"],
     "merge": ["merger", "merger_gift", "merger_acquisition", "unlisted_share_valuation"],
-    "inheritance": ["inh_gift_brackets", "inheritance_deduction", "prior_gift_addback", "rapid_reinheritance", "installment"],
+    "inheritance": ["inh_gift_brackets", "inheritance_deduction", "prior_gift_addback", "rapid_reinheritance", "installment", "family_business", "cohabiting_home"],
+    "payment_in_kind": ["payment_in_kind"],
     "borrow": [], "invest": ["financial_income"],
 }
 LIMITATIONS = [
@@ -40,9 +41,11 @@ LIMITATIONS = [
     "합병: 적격 요건은 사용자가 고른 가정이다. 승계 결손금은 쓰지 않고, 분할·포괄적 주식교환·지주회사 과세이연은 계산하지 않는다.",
     "법인이 주주로서 불균등 증자·감자·합병의 이익을 주고받는 구조는 계산하지 못해 후보에서 뺀다.",
     "자본거래의 평가는 보충적 평가액을 쓴다. 실제 신고에는 감정·유사매매 가액이 우선할 수 있다.",
-    "1세대1주택 비과세·다주택 중과, 배당세액공제, 가업상속공제, 동거주택공제, 물납은 계산하지 않는다.",
+    "가업상속공제와 동거주택공제는 사용자가 요건을 갖췄다고 입력한 경우에만 적용하고, 공제 뒤 사후관리 위반으로 추징되는 세금은 계산하지 않는다.",
+    "물납은 요건이 맞으면 허가된다고 가정한다. 실제로는 세무서장이 거절할 수 있다.",
+    "주택을 가족끼리 사고파는 거래, 일시적 2주택·상속주택 특례, 1주택 재산세 특례세율은 계산하지 않는다.",
     "공익법인·재단 출연은 계산하지 않아 비교에 들어 있지 않다.",
-    "종합부동산세·재산세는 입력한 보유세가 자산가격에 비례해 변한다고 가정한다.",
+    "보유세는 입력값이 있으면 그 값을, 없으면 공시가격으로 재산세와 종합부동산세를 계산한다. 공시가격은 시장가격과 같은 비율로 변한다고 가정하고 세부담 상한은 반영하지 않는다.",
     "분석기간 말에 생존한 부모·조부모는 그 시점에 상속이 일어난다고 보고 남은 세금을 확정한다.",
     "토지가 비사업용인지, 자산의 세법상 평가액이 얼마인지는 사용자 입력을 따른다.",
     "Beam search 결과라 전역 최적해임을 증명하지 못한다.",
@@ -100,19 +103,27 @@ def input_warnings(fam: Family) -> list[str]:
     for a in fam.assets:
         if a.tax_value is None:
             out.append(f"{a.name}: 세법상 평가액이 없어 시가로 계산했다. 감정평가나 시가인정 여부에 따라 세액이 달라진다")
-        if a.is_real_estate and a.annual_holding_tax is None:
-            out.append(f"{a.name}: 보유세가 입력되지 않아 총세금에 들어 있지 않다")
+        if a.is_real_estate and a.annual_holding_tax is None and not (a.official_price or a.official_building):
+            out.append(f"{a.name}: 보유세와 공시가격이 없어 보유세가 총세금에 들어 있지 않다")
         if a.tax_value is None and (a.appraisal_value or a.official_price):
-            out.append(f"{a.name}: 감정평가액이나 공시가격은 기록만 했다. 세금에 쓰려면 세법상 평가액 칸에 직접 넣어야 한다")
+            out.append(f"{a.name}: 상속세와 증여세에는 감정평가액이나 공시가격을 쓰지 않았다. 쓰려면 세법상 평가액 칸에 직접 넣어야 한다")
         if a.development:
             out.append(f"{a.name}: 개발 완료 때 가격이 {a.development.uplift * 100:+.0f}% 바뀔 확률을 {a.development.probability * 100:.0f}%로 본 사용자 가정이다")
         if a.kind == AssetKind.LAND:
             out.append(f"{a.name}: {'비사업용' if a.non_business_land else '사업용'} 토지로 계산했다. 판정이 바뀌면 양도세가 크게 달라진다")
         if a.kind == AssetKind.HOME:
-            out.append(f"{a.name}: 주택 매각 양도세는 지원하지 않아 매각 전략에서 뺐다")
+            if a.lived_in:
+                out.append(f"{a.name}: 살고 있는 집이라 파는 방법에서 뺐다")
+            if a.regulated_area and not a.resided_years:
+                out.append(f"{a.name}: 조정대상지역인데 거주한 햇수가 0년이다. 1주택 비과세를 받지 못하는 것으로 계산했다")
+            if a.cohabit_heir:
+                out.append(f"{a.name}: 동거주택 공제는 10년 동안 1세대 1주택으로 함께 살았고 자녀가 무주택이라는 입력을 그대로 믿고 계산했다")
         if a.kind == AssetKind.BUSINESS and a.tax_value is None:
             out.append(f"{a.name}: 사업의 순자산(장부) 평가액이 없어 시가를 그대로 썼다. 비상장주식 평가액이 실제보다 커질 수 있다")
     for c in fam.corporations:
+        if c.succession:
+            out.append(f"{c.name}: 가업상속공제를 받으면 10년 동안(경영 30년 미만이면 더 길게) 업종, 지분, 고용을 지켜야 하고 어기면 세금을 돌려내야 한다")
+            out.append(f"{c.name}: 전문기술 심사와 상속인 종사 기간은 시행령이 나온 뒤 다시 확인이 필요하다" if c.succession.qualified else f"{c.name}: 대상 업종과 심사 요건을 확인하지 않아 가업상속공제를 적용하지 않았다")
         if not any(c.past_net_income):
             out.append(f"{c.name}: 최근 3년 순손익이 0이다. 비상장주식 평가의 순손익가치가 빠진다")
         if not c.sme:
@@ -131,7 +142,7 @@ def _row(e: Evaluated, fam: Family, worth: dict) -> dict:
             "needs_expert": any(f["level"] == "expert_review" for f in review), "findings": review, "metrics": e.metrics,
             "steps": [{"year": fam.assumptions.base_year + a.year, "text": label(fam, a),
                        "trigger": _trigger(fam, a)} for a in e.plan.actions],
-            "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan}}
+            "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan, "in_kind": e.plan.in_kind}}
 
 
 def _trigger(fam: Family, a) -> Optional[str]:
@@ -172,7 +183,9 @@ def snapshot(fam: Family) -> dict:
         if not any(m.id in x.parent_ids for x in fam.members):
             continue
         one = still.model_copy(update={"assumptions": still.assumptions.model_copy(update={"fixed_death_year": {m.id: 1}})})
-        r = Simulator(one, build_market(one, 2, 1), rb).run(plan)
+        sim = Simulator(one, build_market(one, 2, 1), rb, explain=True)
+        r = sim.run(plan)
+        steps = next((x["rows"] for x in sim.steps if x["kind"] == "inheritance"), None)
         t = float(np.mean(r.tax_nominal.get("inheritance", 0)))
         liquid = max(0.0, float(worth[m.id]["cash"] + worth[m.id]["financial"]))
         both = t
@@ -180,7 +193,7 @@ def snapshot(fam: Family) -> dict:
             two = still.model_copy(update={"assumptions": still.assumptions.model_copy(update={"horizon": 2, "fixed_death_year": {m.id: 1, m.spouse_id: 2}})})
             both = float(np.mean(Simulator(two, build_market(two, 2, 1), rb).run(plan).tax_nominal.get("inheritance", 0)))
         deaths.append({"id": m.id, "spouse_id": m.spouse_id, "tax_both": both, "name": m.name, "estate": worth[m.id]["net_worth"], "tax": t,
-                       "acquisition": float(np.mean(r.tax_nominal.get("acquisition", 0))), "liquid": liquid, "gap": max(0.0, t - liquid)})
+                       "acquisition": float(np.mean(r.tax_nominal.get("acquisition", 0))), "liquid": liquid, "gap": max(0.0, t - liquid), "steps": steps})
     sim = Simulator(still, build_market(still, 2, 1), rb)
     sim.run(plan.model_copy(update={"id": "sale"}))
     sim._reset(plan)
@@ -188,7 +201,7 @@ def snapshot(fam: Family) -> dict:
     for a in fam.assets:
         for h in a.holdings:
             i, k = sim.e[h.owner_id], sim.x[a.id]
-            if a.kind == AssetKind.BUSINESS or a.kind == AssetKind.HOME or i >= sim.nm:
+            if a.kind == AssetKind.BUSINESS or i >= sim.nm:
                 continue
             q = sim.units[k, i]
             sales.append({"asset": a.id, "owner": h.owner_id, "value": a.market_value * h.share, "tax": float(sim._cgt(k, i, q, sim.mv(k)).mean())})
@@ -215,16 +228,19 @@ def projection(fam: Family, rb: RuleBook, paths: int = 600) -> dict:
             "p_shortfall": float(r.shortfall.mean()), "flows": flows}
 
 
-def _worth_after(fam: Family, rb: RuleBook, plan: Plan) -> Optional[dict]:
-    """오늘 가격 그대로 계획한 거래만 했을 때 개인별 순자산. 가격 조건이 붙은 계획은 정할 수 없어 비운다."""
+def _today(fam: Family, rb: RuleBook, plan: Plan) -> tuple[Optional[dict], list[dict]]:
+    """오늘 가격 그대로 계획한 거래만 했을 때 (개인별 순자산, 거래별 세금 계산 과정). 가격 조건이 붙은 계획은 정할 수 없어 비운다."""
     if any(a.trigger for a in plan.actions):
-        return None
+        return None, []
     one = _still(fam, max((a.year for a in plan.actions), default=0) + 1)
-    return Simulator(one, build_market(one, 2, 7), rb).run(plan).worth_after
+    sim = Simulator(one, build_market(one, 2, 7), rb, explain=True)
+    worth = sim.run(plan).worth_after
+    return worth, [x for x in sim.steps if x["kind"] != "inheritance"]
 
 
 def _detail(e: Evaluated, fam: Family, rb: RuleBook) -> dict:
     r, y0 = e.result, fam.assumptions.base_year
+    worth, steps = _today(fam, rb, e.plan)
     q = np.percentile(r.wealth, [5, 25, 50, 75, 95], axis=1)
     edges = [{**x, "rules": RULES_BY_KIND.get(x["kind"], [])} for x in r.log if x["kind"] != "inheritance"]
     return {"fan": [{"year": y0 + t, "p5": q[0, t], "p25": q[1, t], "p50": q[2, t], "p75": q[3, t], "p95": q[4, t],
@@ -232,7 +248,7 @@ def _detail(e: Evaluated, fam: Family, rb: RuleBook) -> dict:
             "tax_by_year": [{"year": y0 + t, "tax": float(v)} for t, v in enumerate(r.tax_by_year)],
             "cash": [{"year": y0 + t, "cash": float(v)} for t, v in enumerate(r.cash_mean)],
             "shortfall_by_year": [{"year": y0 + t, "p": float(v)} for t, v in enumerate(r.short_by_year)],
-            "ownership_end": r.ownership_end, "ownership_after": _after(fam, rb, e.plan), "worth_after": _worth_after(fam, rb, e.plan), "transactions": edges}
+            "ownership_end": r.ownership_end, "ownership_after": _after(fam, rb, e.plan), "worth_after": worth, "steps": steps, "transactions": edges}
 
 
 def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: None) -> dict:

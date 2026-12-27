@@ -6,6 +6,7 @@ import { netWorth, removeParty, type Issue } from '@/lib/planner/family';
 import GenerationMap from './GenerationMap';
 import { FindButton } from './Finder';
 import { usePlanner } from './Provider';
+import Recipients from './Recipients';
 import s from './planner.module.css';
 
 export function Num({ label, value, onChange, scale = 1, step = 1, optional = false, minus = false }: {
@@ -29,7 +30,7 @@ const Pick = ({ label, value, onChange, items }: { label: string; value: string;
 const Check = ({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) => (
   <label className={s.check}><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}</label>);
 
-const KINDS: [Asset['kind'], string][] = [['land', '토지'], ['commercial', '상가·건물'], ['home', '실거주 주택'], ['financial', '금융자산'], ['business', '사업 (법인 소유)']];
+const KINDS: [Asset['kind'], string][] = [['land', '토지'], ['commercial', '상가·건물'], ['home', '주택'], ['financial', '금융자산'], ['business', '사업 (법인 소유)']];
 const DETAILS: Record<Asset['kind'], string[]> = {
   land: ['대지', '농지', '임야', '개발 예정지'], commercial: ['상가', '오피스', '공장', '창고', '임대주택'], home: ['아파트', '단독주택', '다세대·연립'],
   financial: ['예금', 'MMF', '주식', '채권', 'ETF', '펀드', '보험계약', '해외자산', '기타 권리'], business: ['제조', '도소매', '서비스', '기타 사업'],
@@ -117,7 +118,7 @@ export default function FamilyStep() {
                 <span>{a.holdings.map((h) => `${name(h.owner_id)}${a.holdings.length > 1 ? ` ${Math.round(h.share * 100)}%` : ''}`).join(', ')}{debt(a) > 0 ? `, 빚 ${eok(debt(a))}` : ''}</span>
                 <span>{open === a.id ? '닫기' : '고치기'}</span>
               </button>
-              {open === a.id && <AssetEditor a={a} parties={parties} set={(x) => p.edit({ ...f, assets: f.assets.map((q) => (q.id === a.id ? { ...q, ...x } : q)) })}
+              {open === a.id && <AssetEditor a={a} f={f} parties={parties} set={(x) => p.edit({ ...f, assets: f.assets.map((q) => (q.id === a.id ? { ...q, ...x } : q)) })}
                 remove={() => { if (window.confirm(`${a.name}을(를) 지울까요? 저장하면 되돌릴 수 없어요.`)) { p.edit({ ...f, assets: f.assets.filter((q) => q.id !== a.id) }); setOpen(''); } }} />}
             </div>))}
         </div>
@@ -212,7 +213,7 @@ function PersonEditor({ isNew, m, f, set, edit, add, remove, close, full }: {
     </div>);
 }
 
-function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, string][]; set: (x: Partial<Asset>) => void; remove: () => void }) {
+function AssetEditor({ a, f, parties, set, remove }: { a: Asset; f: Family; parties: [string, string][]; set: (x: Partial<Asset>) => void; remove: () => void }) {
   const setH = (j: number, x: Partial<Holding>) => set({ holdings: a.holdings.map((h, k) => (k === j ? { ...h, ...x } : h)) });
   const one = a.holdings.length === 1;
   const estate = a.kind === 'land' || a.kind === 'commercial' || a.kind === 'home';
@@ -220,14 +221,29 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
     <div className={s.editor}>
       <div className={s.grid} style={{ marginTop: 0 }}>
         <Text label="이름" value={a.name} onChange={(v) => set({ name: v })} />
-        <Pick label="종류" value={a.kind} onChange={(v) => set({ kind: v as Asset['kind'], non_business_land: v === 'land' && a.non_business_land, no_sale: v === 'home' ? true : a.no_sale })} items={KINDS} />
+        <Pick label="종류" value={a.kind} onChange={(v) => set({ kind: v as Asset['kind'], non_business_land: v === 'land' && a.non_business_land, resident: true })} items={KINDS} />
         <Pick label="세부 분류" value={a.detail ?? ''} onChange={(v) => set({ detail: v || null })} items={[['', '고르지 않음'], ...DETAILS[a.kind].map((x) => [x, x] as [string, string])]} />
         <Num label="시장가격 (억)" value={a.market_value} scale={EOK} step={0.5} onChange={(v) => set({ market_value: v || a.market_value })} />
         {a.kind !== 'financial' && <Num label="세법상 평가액 (억)" value={a.tax_value} scale={EOK} step={0.5} optional onChange={(v) => set({ tax_value: v || null })} />}
         {a.kind === 'financial' ? <Num label="연 이자·배당 (%)" value={Number(a.income_yield ?? 0)} scale={0.01} step={0.5} onChange={(v) => set({ income_yield: v ?? 0 })} />
           : <Num label={a.kind === 'business' ? '연 영업이익 (억)' : '연 임대수입 (억)'} value={a.annual_rent} scale={EOK} step={0.1} minus={a.kind === 'business'} onChange={(v) => set({ annual_rent: v ?? 0 })} />}
-        {estate && <Num label="연 보유세 (억)" value={a.annual_holding_tax} scale={EOK} step={0.01} optional onChange={(v) => set({ annual_holding_tax: v })} />}
+        {estate && <Num label={a.kind === 'home' ? '공시가격 (억)' : '토지 공시지가 합계 (억)'} value={a.official_price ?? null} scale={EOK} step={0.5} optional onChange={(v) => set({ official_price: v || null })} />}
+        {a.kind === 'commercial' && <Num label="건물 시가표준액 (억)" value={a.official_building ?? null} scale={EOK} step={0.5} optional onChange={(v) => set({ official_building: v || null })} />}
+        {estate && <Num label="연 보유세 (억, 알면 입력)" value={a.annual_holding_tax} scale={EOK} step={0.01} optional onChange={(v) => set({ annual_holding_tax: v })} />}
       </div>
+      {estate && a.annual_holding_tax == null && <p className={s.note}>{a.official_price || a.official_building ? '공시가격으로 재산세와 종합부동산세를 해마다 계산해요.' : '보유세를 모르면 비워 두고 공시가격만 넣으세요. 재산세와 종합부동산세를 대신 계산해요.'}</p>}
+      {a.kind === 'home' && <>
+        <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', columnGap: 24 }}><Check label="소유자가 살고 있어요" on={a.resident !== false} set={(v) => set({ resident: v })} />
+          <Check label="조정대상지역이에요" on={!!a.regulated_area} set={(v) => set({ regulated_area: v })} /></div>
+        <div className={s.grid}>
+          <Num label="지금까지 산 햇수" value={a.resided_years ?? 0} onChange={(v) => set({ resided_years: Math.max(0, Math.round(v ?? 0)) })} />
+          <Pick label="10년 넘게 함께 산 무주택 자녀" value={a.cohabit_heir ?? ''} onChange={(v) => set({ cohabit_heir: v || null, cohabit_since: v ? a.cohabit_since ?? f.assumptions.base_year - 10 : null })} items={[['', '없음'], ...f.members.filter((m) => m.parent_ids.some((q) => a.holdings.some((h) => h.owner_id === q))).map((m) => [m.id, m.name] as [string, string])]} />
+          {a.cohabit_heir && <Num label="함께 살기 시작한 해 (성인이 된 뒤)" value={a.cohabit_since ?? null} onChange={(v) => set({ cohabit_since: v || null })} />}
+        </div></>}
+      {a.holdings.some((h) => f.members.some((m) => m.id === h.owner_id)) && a.kind !== 'business' && <div className={s.group}>
+        <h3>누가 받을 수 있나요?</h3><p className={s.note}>색이 있는 사람만 생전에 받을 수 있어요. 전략 화면에서도 바꿀 수 있어요.</p>
+        <div style={{ marginTop: 8 }}><Recipients a={a} f={f} set={set} /></div></div>}
+      {estate && a.holdings.some((h) => (f.corporations ?? []).some((c) => c.id === h.owner_id)) && <Check label="법인이 사업에 직접 쓰는 부동산이에요 (가업상속공제 대상)" on={!!a.business_use} set={(v) => set({ business_use: v })} />}
       {a.kind === 'land' && <div style={{ marginTop: 8 }}><Check label="비사업용 토지 (양도세가 무거워져요)" on={a.non_business_land} set={(v) => set({ non_business_land: v })} /></div>}
       {a.holdings.map((h, j) => (
         <div key={`${h.owner_id}${j}`} className={s.group}>
@@ -263,9 +279,9 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
       </details>
       <details className={s.more}>
         <summary>가격 근거와 개발계획</summary>
-        <p className={s.note}>공시가격과 감정평가액은 기록만 해요. 세금에 쓰려면 위의 세법상 평가액에 직접 넣어 주세요.</p>
+        <p className={s.note}>감정평가액은 기록만 해요. 상속세와 증여세에 쓰려면 위의 세법상 평가액에 직접 넣어 주세요.</p>
         <div className={s.grid}>
-          {estate && <Num label="공시가격 (억)" value={a.official_price ?? null} scale={EOK} step={0.5} optional onChange={(v) => set({ official_price: v || null })} />}
+          {(a.kind === 'land' || a.kind === 'commercial') && <Pick label="재산세 토지 구분" value={a.land_tax ?? ''} onChange={(v) => set({ land_tax: (v || null) as Asset['land_tax'] })} items={[['', '자동'], ['aggregate', '종합합산 (나대지 등)'], ['separate', '별도합산 (사업용 건물의 땅)'], ['farm', '분리과세 농지·임야'], ['other', '분리과세 공장용지 등']]} />}
           <Num label="감정평가액 (억)" value={a.appraisal_value ?? null} scale={EOK} step={0.5} optional onChange={(v) => set({ appraisal_value: v || null })} />
           <label className={s.field}>시장가격을 확인한 날<input type="date" value={a.valuation_date ?? ''} onChange={(e) => set({ valuation_date: e.target.value || null })} /></label>
           <Text label="가격 출처" value={a.price_source ?? ''} onChange={(v) => set({ price_source: v.slice(0, 100) })} />
@@ -301,6 +317,17 @@ function CorpEditor({ c, f, parties, edit, remove }: { c: Corporation; f: Family
       <div className={s.bar} style={{ marginTop: 8 }}>
         <Check label="부동산임대·투자가 주업인 소규모 법인" on={c.small_family} set={(v) => set({ small_family: v })} />
         <Check label="중소기업" on={c.sme} set={(v) => set({ sme: v })} />
+      </div>
+      <div className={s.group}>
+        <Check label="부모가 직접 경영해 온 회사예요 (가업상속공제 따져 보기)" on={!!c.succession} set={(v) => set({ succession: v ? { founder_id: f.members.find((m) => f.members.some((x) => x.parent_ids.includes(m.id)))?.id ?? f.members[0].id, start_year: c.founded_year, heir_id: f.members.find((m) => m.parent_ids.length)?.id ?? f.members[0].id, heir_since: f.assumptions.base_year - 2, qualified: false } : null })} />
+        {c.succession && <><div className={s.grid}>
+          <Pick label="경영한 부모" value={c.succession.founder_id} onChange={(v) => set({ succession: { ...c.succession!, founder_id: v } })} items={f.members.map((m) => [m.id, m.name])} />
+          <Num label="경영을 시작한 해" value={c.succession.start_year} onChange={(v) => set({ succession: { ...c.succession!, start_year: v || c.succession!.start_year } })} />
+          <Pick label="물려받을 자녀" value={c.succession.heir_id} onChange={(v) => set({ succession: { ...c.succession!, heir_id: v } })} items={f.members.map((m) => [m.id, m.name])} />
+          <Num label="자녀가 회사에서 일하기 시작한 해" value={c.succession.heir_since} onChange={(v) => set({ succession: { ...c.succession!, heir_since: v || c.succession!.heir_since } })} />
+        </div>
+        <Check label="대상 업종이고 전문기술 심사를 통과할 수 있어요" on={c.succession.qualified} set={(v) => set({ succession: { ...c.succession!, qualified: v } })} />
+        <p className={s.note}>2027년 7월부터는 20년 넘게 경영해야 하고, 한도는 경영한 햇수마다 20억원이에요. 받은 뒤 10년 이상 사업과 고용을 지켜야 해요.</p></>}
       </div>
       {c.shareholders.map((h, j) => (
         <div key={`${h.owner_id}${j}`} className={s.group}>

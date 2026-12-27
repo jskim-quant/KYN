@@ -6,6 +6,7 @@ import { EOK, eok, KIND_LABEL, pct, RULE_STATUS, signed, TAX_LABEL } from '@/lib
 import { atDeath, plainCase, planName, soft, won } from '@/lib/succession/tone';
 import { FanCompare, Ownership, TradeOff, TransactionGraph, type GraphEdge } from './charts';
 import Table from './Table';
+import TaxSteps from './TaxSteps';
 import s from './succession.module.css';
 
 const STATUS: Record<PlanRow['status'], [string, string]> = {
@@ -182,6 +183,11 @@ export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
               <tr key={i}><td>{i + 1}. {r.names[t.from ?? ''] ?? '외부'} → {r.names[t.to ?? ''] ?? '외부'} {t.asset && !['merge', 'capital_increase', 'capital_reduction', 'contribution'].includes(t.kind) ? r.names[t.asset] : ''} {KIND_LABEL[t.kind]}{dealNote(t) && <div className={s.note}>{dealNote(t)}</div>}</td>
                 <td>{t.year}</td><td>{eok(t.market_value ?? t.cash)}</td><td>{eok(t.kind === 'sell' || t.kind === 'borrow' ? 0 : t.debt ?? 0)}</td><td>{eok(t.gift_tax ?? 0, 2)}</td><td>{eok(t.cgt ?? 0, 2)}</td><td>{eok(t.acquisition_tax ?? 0, 2)}</td>{dividend && <td>{eok(t.income_tax ?? 0, 2)}</td>}<td>{pct(t.probability)}</td></tr>))}</tbody></Table>)}
       </section>
+      {(d.steps ?? []).length > 0 && <section className={s.section}>
+        <h2>세금은 이렇게 계산했어요</h2>
+        <p className={s.note}>오늘 가격으로 거래할 때의 계산이에요. 위 표는 여러 미래의 평균이라 조금 다를 수 있어요.</p>
+        {d.steps!.map((x, i) => <details key={i} className={s.more} open={i === 0}><summary>{x.year}년 {r.names[x.from]}{x.to ? `에서 ${r.names[x.to]}에게` : ''} {x.asset ? r.names[x.asset] : ''} {x.kind === 'gift' ? '증여세' : '양도세'}</summary><TaxSteps kind={x.kind} rows={x.rows} /></details>)}
+      </section>}
       <section className={s.section}>
         <h2>주인이 이렇게 바뀌어요</h2>
         <div className={s.two} style={{ marginTop: 12 }}><Ownership title="지금" own={start} names={r.names} /><Ownership title="실행 후 (상속 전)" own={after} names={r.names} /></div>

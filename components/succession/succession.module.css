@@ -61,6 +61,8 @@
 .chart text { font-family: var(--sans); font-size: 12px; fill: var(--ink-soft); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; color: var(--ink-soft); }
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
+.more { border-top: 1px solid var(--line); }
+.more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; font-size: 15px; }
 .tip { position: absolute; top: 4px; pointer-events: none; background: var(--bg); border: 1px solid var(--line-strong); padding: 8px 10px; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 .two > * { min-width: 0; }

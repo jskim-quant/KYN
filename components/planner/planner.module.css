@@ -24,6 +24,10 @@
 .shares > span[data-tone='1'] { background: var(--gold-tint); }
 .shares > span[data-tone='2'] { background: var(--paper-sink); }
 .shares strong { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+.rules { margin: 12px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; }
+.rules > div { display: flex; justify-content: space-between; gap: 12px; }
+.rules dt { font-weight: 600; }
+.rules dd { margin: 0; text-align: right; color: var(--ink-soft); }
 .busy { overflow: hidden; }
 .busy i { width: 35%; animation: slide 1.4s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
@@ -222,6 +226,7 @@ button.person { cursor: pointer; }
   .dock .primary { padding: 0 16px; font-size: 15px; min-height: 48px; }
 
   .shares { flex-wrap: wrap; }
+  .rules { grid-template-columns: minmax(0, 1fr); }
   .year { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .taskHead { min-height: 44px; }
   .taskHead input { width: 24px; height: 24px; margin: 0; }

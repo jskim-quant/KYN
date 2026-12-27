@@ -34,6 +34,7 @@ export function atDeath(c?: PlanRow['config']): { short: string; text: string }[
   if (c.spouse_share === 'none') out.push({ short: '상속 때 자녀에게 바로 넘기기', text: '배우자는 받지 않고 자녀가 모두 상속받는 것으로 나눠요. 배우자가 살 집과 생활비는 따로 있어야 해요.' });
   if (c.spouse_share === 'deduction_max') out.push({ short: '배우자는 공제 한도까지만 상속', text: '배우자는 세금이 공제되는 한도까지만 상속받고 나머지는 자녀가 받아요.' });
   if (c.bridge_loan) out.push({ short: '상속세는 담보대출로 내기', text: '현금이 모자라면 부동산을 팔기 전에 담보대출부터 받아 상속세를 내요.' });
+  if (c.in_kind) out.push({ short: '상속세를 부동산으로 내기', text: '요건이 되면 상속세 일부를 부동산으로 내요(물납). 세무서 허가가 필요하고 거절될 수 있어요.' });
   if (!c.installment) out.push({ short: '상속세 한 번에 내기', text: '상속세를 나눠 내지 않고 한 번에 내요.' });
   return out;
 }

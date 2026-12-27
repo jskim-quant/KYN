@@ -53,4 +53,4 @@ def test_appraisal_is_never_used_as_tax_value():
     a.update(tax_value=None, appraisal_value=20 * EOK, official_price=15 * EOK)
     fam = Family.model_validate(d)
     assert next(x for x in fam.assets if x.id == "LAND").tax_value is None
-    assert any("기록만" in w for w in input_warnings(fam))
+    assert any("쓰지 않았다" in w for w in input_warnings(fam))

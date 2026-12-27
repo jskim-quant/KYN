@@ -72,8 +72,10 @@ def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CO
             add("reject", "PROTECTED_SALE", f"{a.name}: 사용자가 매각을 금지했다")
         if a.min_hold_until and year < a.min_hold_until:
             add("reject", "MIN_HOLD", f"{a.name}: 최소 보유기간({a.min_hold_until}년) 전이다")
-        if a.kind == AssetKind.HOME and act.kind in {"sell", "related_sale", "exchange"}:
-            add("reject", "HOME", f"{a.name}: 실거주 주택 처분은 주거 안정과 1세대1주택 과세 때문에 지원하지 않는다", "소득세법 제89조")
+        if a.lived_in and act.kind in {"sell", "related_sale", "exchange"}:
+            add("reject", "HOME", f"{a.name}: 살고 있는 집을 처분하는 거래는 지원하지 않는다", "소득세법 제89조")
+        elif a.kind == AssetKind.HOME and act.kind in {"related_sale", "exchange"}:
+            add("reject", "HOME", f"{a.name}: 가족끼리 집을 사고파는 거래는 다주택 취득세 중과를 계산하지 못해 지원하지 않는다", "지방세법 제13조의2")
     if act.kind == "related_sale":
         if act.price_ratio <= .95:
             add("expert_review", "LOW_PRICE", "시가보다 5% 이상 낮은 특수관계인 거래: 양도가액이 시가로 재계산된다", "소득세법 제101조")

@@ -275,7 +275,7 @@
   effective_from: 2013-01-01
   source_url: https://blog.3o3.co.kr/separate-taxation-dividend-income/
   validation_status: secondary_checked
-  note: 배당세액공제(Gross-up)는 미반영(보수적). 고배당 분리과세는 상장법인 대상이라 가족법인에 적용하지 않는다.
+  note: 배당세액공제는 dividend_credit 규칙을 따른다. 고배당 분리과세는 상장법인 대상이라 가족법인에 적용하지 않는다.
   parameters: {threshold: 20000000, withholding: 0.14}
 
 - rule_id: corporate_income
@@ -399,3 +399,285 @@
     share_cgt_months_after_half: 2
     acquisition_gift_months: 3
     acquisition_paid_days: 60
+
+# ── PHASE 2: 주택, 보유세, 상속공제, 물납, 배당세액공제 (2026-12-27 추가) ──
+- rule_id: housing_cgt
+  tax_type: cgt
+  law_name: 소득세법
+  article_number: "제89조, 제95조, 제103조, 제104조"
+  effective_from: 2026-05-10
+  effective_to: 2026-12-31
+  source_url: https://www.nabo.go.kr/board/file/bulkDown.do?idx=9590&bid=68
+  validation_status: secondary_checked
+  note: 1세대1주택 양도가액 12억원까지 비과세(2년 보유, 조정대상지역은 2년 거주). 조정대상지역 다주택 중과 재시행.
+  parameters: &housing
+    exempt_price: 1200000000
+    min_hold: 2
+    min_reside: 2
+    hold_rate: 0.04
+    hold_cap: 0.40
+    reside_rate: 0.04
+    reside_cap: 0.40
+    other_hold_rate: 0.02
+    other_hold_cap: 0.30
+    other_reside_rate: 0.0
+    other_reside_cap: 0.0
+    relief_cap: null
+    surcharge: [0.20, 0.30]
+    under_1y: 0.70
+    under_2y: 0.60
+    long_deduction: 2500000
+    long_years: 10
+    long_price: 3000000000
+
+- rule_id: housing_cgt
+  rule_version: 2
+  tax_type: cgt
+  law_name: 소득세법 (법률 제22151호)
+  article_number: "제95조, 제103조, 제104조, 부칙 제11조·제13조·제14조"
+  promulgation_date: 2026-12-22
+  effective_from: 2027-01-01
+  effective_to: 2027-12-31
+  source_url: https://www.nabo.go.kr/board/file/bulkDown.do?idx=9590&bid=68
+  validation_status: secondary_checked
+  note: 다주택 중과 5%p·10%p로 한시 완화. 10년 이상 거주한 1주택(양도가액 30억원 이하)은 기본공제 2,500만원. 국회예산정책처 심의 결과와 세무법인 자료 교차 확인.
+  parameters: {<<: *housing, surcharge: [0.05, 0.10], long_deduction: 25000000}
+
+- rule_id: housing_cgt
+  rule_version: 3
+  tax_type: cgt
+  law_name: 소득세법 (법률 제22151호)
+  article_number: "제95조 제2항·제5항, 부칙 제11조"
+  promulgation_date: 2026-12-22
+  effective_from: 2028-01-01
+  effective_to: 2028-12-31
+  source_url: https://tax-park.co.kr/422/
+  validation_status: secondary_checked
+  note: 장기거주 소득공제로 전환되는 첫해. 거주 6%와 보유 2%를 더하고 한도 20억원.
+  parameters: {<<: *housing, surcharge: [0.10, 0.15], long_deduction: 25000000, hold_rate: 0.02, hold_cap: 0.20, reside_rate: 0.06, reside_cap: 0.60,
+    other_hold_rate: 0.01, other_hold_cap: 0.15, other_reside_rate: 0.02, other_reside_cap: 0.30, relief_cap: 2000000000}
+
+- rule_id: housing_cgt
+  rule_version: 4
+  tax_type: cgt
+  law_name: 소득세법 (법률 제22151호)
+  article_number: "제95조 제2항·제5항"
+  promulgation_date: 2026-12-22
+  effective_from: 2029-01-01
+  source_url: https://tax-park.co.kr/422/
+  validation_status: secondary_checked
+  note: 거주기간만 공제(1세대1주택 연 8%, 그 밖의 주택 연 2%). 한도 10억원. 다주택 중과는 20%p·30%p로 돌아간다.
+  parameters: {<<: *housing, long_deduction: 25000000, hold_rate: 0.0, hold_cap: 0.0, reside_rate: 0.08, reside_cap: 0.80,
+    other_hold_rate: 0.0, other_hold_cap: 0.0, other_reside_rate: 0.02, other_reside_cap: 0.30, relief_cap: 1000000000}
+
+- rule_id: property_tax
+  tax_type: holding
+  law_name: 지방세법
+  article_number: "제110조, 제111조, 제112조, 제151조, 시행령 제109조"
+  effective_from: 2023-03-14
+  source_url: https://www.suwon.go.kr/sw-www/deptHome/dep_tax/tax01/eco04_03_03/eco04_03_03_08.jsp
+  validation_status: secondary_checked
+  note: 표준세율. 1세대1주택 특례세율, 과세표준상한, 세부담 상한, 지역자원시설세, 조례 가감은 반영하지 않는다. 토지는 자산마다 따로 계산한다.
+  parameters:
+    land_ratio: 0.70
+    home_ratio: 0.60
+    home: {lower: [0, 60000000, 150000000, 300000000], rate: [0.001, 0.0015, 0.0025, 0.004]}
+    aggregate: {lower: [0, 50000000, 100000000], rate: [0.002, 0.003, 0.005]}
+    separate: {lower: [0, 200000000, 1000000000], rate: [0.002, 0.003, 0.004]}
+    farm: 0.0007
+    other: 0.002
+    building: 0.0025
+    urban: 0.0014
+    education: 0.20
+
+- rule_id: comprehensive_home
+  tax_type: holding
+  law_name: 종합부동산세법
+  article_number: "제8조, 제9조"
+  effective_from: 2023-01-01
+  effective_to: 2026-12-31
+  source_url: https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7736
+  validation_status: secondary_checked
+  parameters:
+    one_threshold: 1200000000
+    one_resident: 1200000000
+    one_absent: 1200000000
+    joint_resident: 900000000
+    joint_absent: 900000000
+    other_threshold: 900000000
+    other_base: 900000000
+    other_resident: 0
+    ratio: 0.60
+    ratio_heavy: 0.60
+    lower: &ctax_lower [0, 300000000, 600000000, 1200000000, 2500000000, 5000000000, 9400000000]
+    rate: [0.005, 0.007, 0.010, 0.013, 0.015, 0.020, 0.027]
+    rate_heavy: [0.005, 0.007, 0.010, 0.020, 0.030, 0.040, 0.050]
+    corporate: 0.027
+    corporate_heavy: 0.05
+    hold_credit: [0.20, 0.40, 0.50]
+    reside_credit: [0.0, 0.0, 0.0]
+    age_credit: &ctax_age [0.20, 0.30, 0.40]
+    credit_rate_cap: 0.80
+    credit_cap: null
+    rural: 0.20
+
+- rule_id: comprehensive_home
+  rule_version: 2
+  tax_type: holding
+  law_name: 종합부동산세법 (법률 제22153호)
+  article_number: "제7조, 제8조, 제9조"
+  promulgation_date: 2026-12-22
+  effective_from: 2027-01-01
+  effective_to: 2027-12-31
+  source_url: "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=292835&efYd=20270101&chrClsCd=010202"
+  validation_status: secondary_checked
+  note: 세율표 앞 구간은 공포문, 전체 표는 국회예산정책처·세무법인 자료로 확인. 공정시장가액비율은 법정 하한 70%를 썼고 시행령은 아직 확정되지 않았다. 세부담 상한은 반영하지 않는다.
+  parameters:
+    one_threshold: 1400000000
+    one_resident: 1400000000
+    one_absent: 1200000000
+    joint_resident: 900000000
+    joint_absent: 600000000
+    other_threshold: 900000000
+    other_base: 400000000
+    other_resident: 500000000
+    ratio: 0.70
+    ratio_heavy: 0.70
+    lower: *ctax_lower
+    rate: [0.005, 0.007, 0.013, 0.015, 0.020, 0.027, 0.035]
+    rate_heavy: [0.005, 0.007, 0.013, 0.020, 0.030, 0.040, 0.050]
+    corporate: 0.035
+    corporate_heavy: 0.05
+    hold_credit: [0.10, 0.20, 0.25]
+    reside_credit: [0.20, 0.40, 0.50]
+    age_credit: *ctax_age
+    credit_rate_cap: 0.80
+    credit_cap: 8000000
+    rural: 0.20
+
+- rule_id: comprehensive_home
+  rule_version: 3
+  tax_type: holding
+  law_name: 종합부동산세법 (법률 제22153호)
+  article_number: "제7조, 제8조, 제9조"
+  promulgation_date: 2026-12-22
+  effective_from: 2028-01-01
+  source_url: "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=292835&efYd=20270101&chrClsCd=010202"
+  validation_status: secondary_checked
+  note: 주택 수와 관계없이 세율표 하나. 3주택 이상 등의 공정시장가액비율 80%는 정부가 밝힌 시행령 방향이며 확정 전이다.
+  parameters:
+    one_threshold: 1400000000
+    one_resident: 1400000000
+    one_absent: 1200000000
+    joint_resident: 900000000
+    joint_absent: 600000000
+    other_threshold: 900000000
+    other_base: 400000000
+    other_resident: 500000000
+    ratio: 0.70
+    ratio_heavy: 0.80
+    lower: *ctax_lower
+    rate: [0.005, 0.007, 0.013, 0.020, 0.030, 0.040, 0.050]
+    rate_heavy: [0.005, 0.007, 0.013, 0.020, 0.030, 0.040, 0.050]
+    corporate: 0.05
+    corporate_heavy: 0.05
+    hold_credit: [0.0, 0.0, 0.0]
+    reside_credit: [0.20, 0.40, 0.50]
+    age_credit: *ctax_age
+    credit_rate_cap: 0.80
+    credit_cap: 6000000
+    rural: 0.20
+
+- rule_id: comprehensive_land
+  tax_type: holding
+  law_name: 종합부동산세법
+  article_number: "제13조, 제14조"
+  effective_from: 2023-01-01
+  effective_to: 2027-12-31
+  source_url: https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7736
+  validation_status: secondary_checked
+  note: 공정시장가액비율 100%.
+  parameters:
+    ratio: 1.0
+    aggregate: {deduction: 500000000, lower: [0, 1500000000, 4500000000], rate: [0.01, 0.02, 0.03]}
+    separate: {deduction: 8000000000, lower: [0, 20000000000, 40000000000], rate: [0.005, 0.006, 0.007]}
+    rural: 0.20
+
+- rule_id: comprehensive_land
+  rule_version: 2
+  tax_type: holding
+  law_name: 종합부동산세법 (법률 제22153호)
+  article_number: "제13조, 제14조"
+  promulgation_date: 2026-12-22
+  effective_from: 2028-01-01
+  source_url: https://www.jttax.co.kr/insights/tax-law-amendment-2026-comprehensive-real-estate-tax.html
+  validation_status: secondary_checked
+  note: 종합합산 과세표준 45억원 초과 구간이 3%에서 4%로 오른다.
+  parameters:
+    ratio: 1.0
+    aggregate: {deduction: 500000000, lower: [0, 1500000000, 4500000000], rate: [0.01, 0.02, 0.04]}
+    separate: {deduction: 8000000000, lower: [0, 20000000000, 40000000000], rate: [0.005, 0.006, 0.007]}
+    rural: 0.20
+
+- rule_id: family_business
+  tax_type: inheritance
+  law_name: 상속세 및 증여세법
+  article_number: "제18조의2, 시행령 제15조"
+  effective_from: 2023-01-01
+  effective_to: 2027-06-30
+  source_url: https://www.hankyung.com/article/202603238942i
+  validation_status: secondary_checked
+  parameters: {min_years: 10, tiers: [10, 20, 30], caps: [30000000000, 40000000000, 60000000000], per_year: 0, max_cap: 60000000000, family_share: 0.40, heir_years: 2, heir_age: 18, after_years: 5}
+
+- rule_id: family_business
+  rule_version: 2
+  tax_type: inheritance
+  law_name: 상속세 및 증여세법 (법률 제22150호)
+  article_number: "제18조의2, 부칙 제1조·제2조"
+  promulgation_date: 2026-12-22
+  effective_from: 2027-07-01
+  source_url: https://www.findsemusa.com/service/post/postView.do?qidx=3302
+  validation_status: secondary_checked
+  note: 20년 이상 경영, 한도 = 경영연수 x 20억원(50년 이상 1,000억원), 사후관리 10년. 전문기술 심사와 상속인 종사 기간은 시행령이 나와야 확정된다. 종사 기간은 종전 2년으로 계산했다.
+  parameters: {min_years: 20, tiers: [], caps: [], per_year: 2000000000, max_cap: 100000000000, family_share: 0.40, heir_years: 2, heir_age: 18, after_years: 10}
+
+- rule_id: cohabiting_home
+  tax_type: inheritance
+  law_name: 상속세 및 증여세법
+  article_number: "제23조의2"
+  effective_from: 2020-01-01
+  source_url: https://www.law.go.kr/LSW//lsLawLinkInfo.do?lsJoLnkSeq=900410327&chrClsCd=010202
+  validation_status: text_checked
+  note: 주택가액에서 담보채무를 뺀 금액의 100%, 6억원 한도, 10년 1세대 1주택은 원문 확인. 상속인 요건(직계비속, 무주택)은 2차 자료로 확인.
+  parameters: {years: 10, cap: 600000000}
+
+- rule_id: payment_in_kind
+  tax_type: inheritance
+  law_name: 상속세 및 증여세법
+  article_number: "제73조, 시행령 제73조·제74조"
+  effective_from: 2023-01-01
+  source_url: https://korea.legal/wiki/상속세-물납/
+  validation_status: secondary_checked
+  note: 부동산·유가증권이 절반을 넘고, 세액이 2천만원과 금융재산을 모두 넘을 때 신청할 수 있다. 세무서장이 허가해야 한다. 담보나 보증금이 있거나 공유인 부동산은 제외했다.
+  parameters: {min_share: 0.5, min_tax: 20000000}
+
+- rule_id: dividend_credit
+  tax_type: income
+  law_name: 소득세법
+  article_number: "제17조 제3항, 제56조"
+  effective_from: 2024-01-01
+  effective_to: 2026-12-31
+  source_url: https://www.watax.kr/4416b0d2-2682-81d4-95e0-ca632a7770d3
+  validation_status: secondary_checked
+  parameters: {gross_up: 0.10}
+
+- rule_id: dividend_credit
+  rule_version: 2
+  tax_type: income
+  law_name: 소득세법
+  article_number: "제17조 제3항, 제56조"
+  effective_from: 2027-01-01
+  source_url: https://www.watax.kr/4416b0d2-2682-81d4-95e0-ca632a7770d3
+  validation_status: secondary_checked
+  note: 금융소득 2천만원을 넘어 종합과세되는 국내 법인 배당에만 적용. 공제 뒤 세액은 분리과세 세액보다 작아지지 않는다(제62조).
+  parameters: {gross_up: 0.11}

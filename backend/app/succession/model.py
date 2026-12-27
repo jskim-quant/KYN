@@ -86,6 +86,13 @@ class Asset(Strict):
     no_sale: bool = False
     no_transfer: bool = False
     min_hold_until: Optional[int] = None
+    resident: bool = Field(True, description="소유자가 사는 집인지. 주택에만 쓴다. 사는 집은 처분 후보에서 뺀다")
+    resided_years: int = Field(0, ge=0, le=100, description="지금까지 거주한 햇수. 주택에만 쓴다")
+    cohabit_heir: Optional[str] = Field(None, description="이 집에서 부모와 함께 살아 온 무주택 자녀. 동거주택 상속공제")
+    cohabit_since: Optional[int] = Field(None, ge=1900, le=2100, description="1세대 1주택으로 함께 살기 시작한 해. 자녀가 미성년이던 기간은 뺀다")
+    official_building: Optional[int] = Field(None, gt=0, description="상가·공장 건물의 시가표준액. 토지는 official_price에 적는다")
+    land_tax: Optional[Literal["aggregate", "separate", "farm", "other"]] = Field(None, description="재산세 토지 구분. 비우면 상가 부속토지는 별도합산, 비사업용 토지는 종합합산")
+    business_use: bool = Field(False, description="법인이 가업에 직접 쓰는 부동산. 가업상속공제의 사업용 자산")
     detail: Optional[str] = Field(None, max_length=30, description="오피스, 채권, 보험 같은 세부 분류. 세금 계산은 kind를 따른다")
     official_price: Optional[int] = Field(None, gt=0, description="공시가격. 기록용이며 세법상 평가액으로 자동 전환하지 않는다")
     appraisal_value: Optional[int] = Field(None, gt=0, description="감정평가액. 기록용")
@@ -107,12 +114,29 @@ class Asset(Strict):
     def is_real_estate(self) -> bool:
         return self.kind in REAL_ESTATE
 
+    @property
+    def lived_in(self) -> bool:
+        return self.kind == AssetKind.HOME and self.resident
+
+    @property
+    def land_class(self) -> str:
+        return self.land_tax or ("aggregate" if self.kind == AssetKind.LAND and self.non_business_land else "separate")
+
 
 class Shareholder(Strict):
     owner_id: str = Field(description="구성원 또는 다른 법인")
     share: float = Field(gt=0, le=1)
     acquisition_cost: int = Field(ge=0)
     acquisition_year: int = Field(ge=1900, le=2100)
+
+
+class FamilyBusiness(Strict):
+    """가업상속공제를 따져 볼 법인. 요건을 갖췄다는 사실은 사용자가 확인한 값이다."""
+    founder_id: str = Field(description="경영해 온 부모")
+    start_year: int = Field(ge=1900, le=2100, description="계속 경영을 시작한 해")
+    heir_id: str = Field(description="가업에 종사하고 주식을 물려받을 상속인")
+    heir_since: int = Field(ge=1900, le=2100, description="상속인이 가업에 종사하기 시작한 해")
+    qualified: bool = Field(False, description="대상 업종이고 전문기술 심사를 통과할 수 있다고 보는지")
 
 
 class Corporation(Strict):
@@ -125,6 +149,7 @@ class Corporation(Strict):
     paid_in: int = Field(10_000_000, gt=0, description="납입자본금")
     past_net_income: list[int] = Field([0, 0, 0], min_length=3, max_length=3, description="최근 3년 순손익 (직전 연도부터)")
     small_family: bool = Field(True, description="성실신고확인대상 소규모법인(부동산임대·투자 위주)이면 200억원 이하 20%")
+    succession: Optional[FamilyBusiness] = None
     sme: bool = Field(True, description="중소기업이면 최대주주 20% 할증을 적용하지 않는다")
 
     @model_validator(mode="after")
@@ -207,6 +232,8 @@ class Family(Strict):
         refs += [x for g in self.prior_gifts for x in (g.donor_id, g.donee_id)]
         refs += [x for l in self.family_loans for x in (l.lender_id,)]
         refs += list(self.assumptions.fixed_death_year)
+        refs += [x for c in self.corporations if c.succession for x in (c.succession.founder_id, c.succession.heir_id)]
+        refs += [a.cohabit_heir for a in self.assets if a.cohabit_heir]
         if set(refs) - known:
             raise ValueError(f"등록되지 않은 구성원 참조: {sorted(set(refs) - known)}")
         refs = [h.owner_id for a in self.assets for h in a.holdings] + [l.borrower_id for l in self.family_loans]
@@ -331,5 +358,6 @@ class Plan(Strict):
     spouse_share: Literal["legal", "none", "deduction_max"] = "legal"
     installment: bool = True
     bridge_loan: bool = False
+    in_kind: bool = Field(False, description="요건이 되면 상속세를 부동산으로 낸다(물납)")
     dividend_payout: float = Field(0.0, ge=0, le=1)
     note: str = ""

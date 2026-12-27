@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import type { Asset, PlanRow } from '@/lib/succession/types';
 import { eok, pct, signed } from '@/lib/succession/format';
-import { heirsFirst, netWorth } from '@/lib/planner/family';
+import { netWorth, ruleText } from '@/lib/planner/family';
 import { GOAL, planName, won } from '@/lib/succession/tone';
 import { reportUrl } from '@/lib/succession/api';
 import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/components/succession/Results';
@@ -15,6 +15,7 @@ import { Num } from './FamilyStep';
 import CorporateDesign from './CorporateDesign';
 import { Running } from './Finder';
 import { usePlanner } from './Provider';
+import Recipients from './Recipients';
 import s from './planner.module.css';
 
 const TABS = [['why', '자세히'], ['future', '미래 확률'], ['optimal', '최적화'], ['deals', '거래'], ['all', '모든 방법'], ['when', '시점'], ['basis', '근거와 한계']] as const;
@@ -59,9 +60,12 @@ export default function StrategyStep() {
       {!res && <p className={s.lead}>받을 사람과 팔아도 되는 자산만 정하세요. 조합은 저희가 계산하고, 그대로 두는 것보다 나을 때만 추천해요.</p>}
 
       {showRules ? <Rules /> : (
-        <div className={s.sum}><span>{summary(f.assets)}, {f.assumptions.horizon}년 기준, {p.opt.law_mode === 'promulgated' ? '공포된 개정 세법 반영' : '현행 세법 유지'}</span>
-          <span className={s.links}>{done && p.fresh && <a className={s.quiet} href={reportUrl(done.job)} download>PDF 보고서</a>}
-            <button type="button" className={s.quiet} onClick={() => setEditing(true)}>조건 바꾸기</button></span></div>)}
+        <section className={s.section}>
+          <div className={s.head}><h2>누가 무엇을 받나요?</h2><button type="button" className={`${s.plain} ${s.small}`} onClick={() => setEditing(true)}>받을 사람·조건 바꾸기</button></div>
+          <dl className={s.rules}>{f.assets.filter((a) => a.kind !== 'business').map((a) => <div key={a.id}><dt>{a.name}</dt><dd>{ruleText(a, f)}</dd></div>)}</dl>
+          <div className={s.sum}><span>{f.assumptions.horizon}년 기준, {p.opt.law_mode === 'promulgated' ? '공포된 개정 세법 반영' : '현행 세법 유지'}</span>
+            {done && p.fresh && <a className={s.quiet} href={reportUrl(done.job)} download>PDF 보고서</a>}</div>
+        </section>)}
 
       {showRules && <div className={s.bar}>
         <button type="button" className={s.primary} disabled={!!p.stage} onClick={() => { void p.run(); window.scrollTo({ top: 0 }); }}>{res ? '다시 계산하기' : '줄일 방법 찾기'}</button>
@@ -136,14 +140,6 @@ function Answer({ plan, name, hold, end }: { plan: PlanRow; name: string; hold: 
           : <><b>추천하지 않아요</b><span>{m.wealth_vs_hold < 0 ? w : '그대로 두는 것보다 뚜렷하게 낫지 않아요.'}</span></>}
     </div>);
 }
-function summary(assets: Asset[]) {
-  const fixed = assets.filter((a) => a.no_transfer).length;
-  const limited = assets.filter((a) => !a.no_transfer && Array.isArray(a.recipients)).length;
-  const keep = assets.filter((a) => a.no_sale && !a.no_transfer).length;
-  const parts = [fixed && `옮기지 않는 자산 ${fixed}개`, limited && `받을 사람을 정한 자산 ${limited}개`, keep && `팔지 않는 자산 ${keep}개`].filter(Boolean);
-  return parts.length ? parts.join(', ') : '자산 제한 없음';
-}
-
 function Rules() {
   const p = usePlanner();
   const f = p.family!;
@@ -154,23 +150,10 @@ function Rules() {
   return (
     <section className={s.section}>
       {mine.map((a) => {
-        const who = heirsFirst(a, f);
-        const on = (id: string) => !Array.isArray(a.recipients) || a.recipients.includes(id);
-        const flip = (id: string) => {
-          const next = who.map((m) => m.id).filter((x) => (x === id ? !on(x) : on(x)));
-          set(a.id, { recipients: next.length === who.length ? null : next });
-        };
         return (
           <div key={a.id} className={s.rule}>
             <div><b>{a.name}</b><p className={s.note} style={{ margin: 0 }}>{eok(a.market_value)}, {a.holdings.map((h) => [...f.members, ...(f.corporations ?? [])].find((m) => m.id === h.owner_id)?.name).join(', ')}</p></div>
-            <div className={s.chips} role="group" aria-label={`${a.name} 받을 사람`}>
-              {a.no_transfer ? <span className={s.note} style={{ margin: 0 }}>이 자산은 그대로 둘게요.</span>
-                : who.map((m) => <button key={m.id} type="button" className={s.chip} aria-pressed={on(m.id)} onClick={() => flip(m.id)}>{m.name}</button>)}
-            </div>
-            <div className={s.chips}>
-              {a.kind !== 'home' && <label className={s.check}><input type="checkbox" checked={!a.no_sale && !a.no_transfer} disabled={a.no_transfer} onChange={(e) => set(a.id, { no_sale: !e.target.checked })} />팔아도 됨</label>}
-              <label className={s.check}><input type="checkbox" checked={a.no_transfer} onChange={(e) => set(a.id, { no_transfer: e.target.checked })} />옮기지 않음</label>
-            </div>
+            <Recipients a={a} f={f} set={(x) => set(a.id, x)} />
           </div>);
       })}
       <p className={s.note} style={{ borderTop: '1px solid var(--line)', paddingTop: 12, marginTop: 0 }}>색이 있는 사람만 생전에 받을 수 있어요. 상속 때 나누는 비율에는 적용되지 않아요.</p>

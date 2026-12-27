@@ -10,14 +10,17 @@ export type AssetKind = 'land' | 'commercial' | 'home' | 'financial' | 'business
 export interface PriceModel { kind: 'gbm' | 'jump' | 'mean_reverting'; mu: number; sigma: number; [k: string]: number | string }
 export interface Development { year: number; uplift: number; probability: number }
 export interface Asset {
-  detail?: string | null; official_price?: number | null; appraisal_value?: number | null; valuation_date?: string | null; price_source?: string; development?: Development | null;
+  detail?: string | null; official_price?: number | null; appraisal_value?: number | null; valuation_date?: string | null; price_source?: string; resident?: boolean; resided_years?: number; regulated_area?: boolean; cohabit_heir?: string | null; cohabit_since?: number | null;
+  official_building?: number | null; land_tax?: 'aggregate' | 'separate' | 'farm' | 'other' | null; business_use?: boolean; development?: Development | null;
   id: string; name: string; kind: AssetKind; market_value: number; tax_value: number | null; holdings: Holding[];
   annual_rent: number; annual_expense: number; annual_holding_tax: number | null; loan_rate: number;
   non_business_land: boolean; no_sale: boolean; no_transfer: boolean; recipients?: string[] | null; price: PriceModel; [k: string]: unknown;
 }
 export interface Assumptions { base_year: number; horizon: number; discount_rate: number; [k: string]: unknown }
 export interface Shareholder { owner_id: string; share: number; acquisition_cost: number; acquisition_year: number }
+export interface FamilyBusiness { founder_id: string; start_year: number; heir_id: string; heir_since: number; qualified: boolean }
 export interface Corporation {
+  succession?: FamilyBusiness | null;
   id: string; name: string; founded_year: number; shareholders: Shareholder[]; cash: number; paid_in: number;
   past_net_income: number[]; small_family: boolean; sme: boolean;
 }
@@ -37,18 +40,20 @@ export interface PlanRow {
   id: string; code: string; name: string; status: 'beneficial' | 'not_beneficial' | 'benchmark' | 'rejected';
   needs_expert: boolean; findings: Finding[]; metrics: Metrics;
   steps: { year: number; text: string; trigger: string | null }[];
-  config: { spouse_share: string; installment: boolean; bridge_loan: boolean };
+  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean };
 }
 export interface Transaction {
   kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
   fraction?: number; market_value?: number; tax_value?: number; debt?: number; cash?: number; gift_tax?: number; cgt?: number;
   acquisition_tax?: number; cost?: number; family_loan?: number; bank_loan?: number; income_tax?: number; benefit?: number; price?: number; qualified?: number;
 }
+/** 세금 한 건의 계산 과정. rows의 뜻은 lib/succession/steps.ts에 있다 */
+export interface TaxStep { kind: 'gift' | 'cgt' | 'inheritance'; year: number; from: string; to: string | null; asset: string | null; rows: Record<string, number> }
 export interface Detail {
   fan: { year: number; p5: number; p25: number; p50: number; p75: number; p95: number; mean: number }[];
   tax_by_year: { year: number; tax: number }[]; cash: { year: number; cash: number }[]; hist?: number[]; convergence?: { paths: number; mean: number; lo: number; hi: number }[];
   shortfall_by_year: { year: number; p: number }[];
-  ownership_end: Record<string, Record<string, number>>; ownership_after: Record<string, Record<string, number>>; worth_after: Record<string, number> | null; transactions: Transaction[];
+  ownership_end: Record<string, Record<string, number>>; ownership_after: Record<string, Record<string, number>>; worth_after: Record<string, number> | null; steps?: TaxStep[]; transactions: Transaction[];
 }
 export interface RuleRow {
   rule_id: string; version: number; law: string; article: string; effective_from: string; effective_to: string | null;

@@ -39,8 +39,8 @@ def income_tax(base: Array, p: dict, extra: float = 0.0) -> Array:
     return progressive(base, b["lower"], b["rate"], extra) * (1 + b["local_rate"])
 
 
-def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_business: bool) -> Array:
-    """부동산 양도소득세 + 지방소득세. 주택 비과세·다주택 중과는 지원하지 않는다."""
+def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_business: bool, steps: dict | None = None) -> Array:
+    """토지·건물(주택 제외) 양도소득세 + 지방소득세. 주택은 home_gains_tax가 맡는다."""
     c, nb = p["capital_gains"], p["non_business_land"]
     gain = np.maximum(np.asarray(gain, float), 0.0)
     years = np.floor(np.asarray(held_years, float))
@@ -54,7 +54,83 @@ def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_busin
     general = income_tax(base, p, extra)
     local = 1 + p["income_brackets"]["local_rate"]
     short = np.where(years < 1, c["under_1y"], np.where(years < 2, c["under_2y"], 0.0)) * base * local
-    return np.maximum(general, short)
+    out = np.maximum(general, short)
+    if steps is not None:
+        steps.update(gain=gain, exempt=0.0, relief=gain * ltd, basic=c["basic_deduction"], base=base, surcharge=extra, tax=out)
+    return out
+
+
+def home_gains_tax(gain: Array, price: Array, part: Array, held: Array, resided: Array, homes: Array, regulated: bool, p: dict,
+                   steps: dict | None = None) -> Array:
+    """주택 양도소득세 + 지방소득세. price는 주택 전체 가격, part는 파는 지분, homes는 1세대의 주택 수."""
+    h = p["housing_cgt"]
+    gain, price = np.maximum(np.asarray(gain, float), 0.0), np.maximum(np.asarray(price, float), 1.0)
+    y, r = np.floor(np.asarray(held, float)), np.floor(np.asarray(resided, float))
+    one = np.asarray(homes) <= 1
+    free = one & (y >= h["min_hold"]) & ((r >= h["min_reside"]) | (not regulated))
+    taxable = np.where(free, gain * np.maximum(price - h["exempt_price"], 0) / price, gain)
+    extra = np.where(~one & regulated, np.where(np.asarray(homes) >= 3, h["surcharge"][1], h["surcharge"][0]), 0.0)
+    best = np.minimum(h["hold_rate"] * y, h["hold_cap"]) + np.minimum(h["reside_rate"] * r, h["reside_cap"])
+    usual = np.maximum(np.where(y >= 3, np.minimum(h["other_hold_rate"] * y, h["other_hold_cap"]), 0),
+                       np.where(r >= 2, np.minimum(h["other_reside_rate"] * r, h["other_reside_cap"]), 0))
+    relief = np.where(y >= 3, np.where(one & (r >= 2), best, usual), 0.0) * taxable
+    if h["relief_cap"]:
+        relief = np.minimum(relief, h["relief_cap"] * np.asarray(part, float))
+    relief = np.where(extra > 0, 0.0, relief)
+    basic = np.where(free & (r >= h["long_years"]) & (price <= h["long_price"]), h["long_deduction"], p["capital_gains"]["basic_deduction"])
+    base = np.maximum(taxable - relief - basic, 0.0)
+    b = p["income_brackets"]
+    general = progressive(base, b["lower"], b["rate"]) + base * extra
+    short = np.where(y < 1, h["under_1y"], np.where(y < 2, h["under_2y"], 0.0)) * base
+    out = np.maximum(general, short) * (1 + b["local_rate"])
+    if steps is not None:
+        steps.update(gain=gain, exempt=gain - taxable, relief=relief, basic=basic, base=base, surcharge=extra, tax=out)
+    return out
+
+
+def property_tax(kind: str, value: Array, p: dict) -> Array:
+    """재산세 + 지방교육세 + 도시지역분. 주택은 한 채 전체 공시가격, 토지·건축물은 소유자의 몫."""
+    r = p["property_tax"]
+    base = np.maximum(np.asarray(value, float), 0.0) * (r["home_ratio"] if kind == "home" else r["land_ratio"])
+    rate = r[kind]
+    main = progressive(base, rate["lower"], rate["rate"]) if isinstance(rate, dict) else base * rate
+    return main * (1 + r["education"]) + (base * r["urban"] if kind != "farm" else 0.0)
+
+
+def comprehensive_home_tax(value: Array, deduction: Array, heavy_ratio: Array, heavy_rate: Array, credit: Array, p: dict) -> Array:
+    """개인 주택분 종합부동산세 + 농어촌특별세. value는 그 사람이 가진 공시가격 합계."""
+    c = p["comprehensive_home"]
+    base = np.maximum(np.asarray(value, float) - deduction, 0) * np.where(heavy_ratio, c["ratio_heavy"], c["ratio"])
+    tax = np.where(heavy_rate, progressive(base, c["lower"], c["rate_heavy"]), progressive(base, c["lower"], c["rate"]))
+    tax = np.maximum(tax - _paid_property_tax("home", base, p), 0)
+    cut = tax * np.minimum(credit, c["credit_rate_cap"])
+    if c["credit_cap"]:
+        cut = np.minimum(cut, c["credit_cap"])
+    return (tax - cut) * (1 + c["rural"])
+
+
+def _paid_property_tax(kind: str, base: Array, p: dict) -> Array:
+    """종부세 과세표준에 이미 매겨진 재산세. 최고 구간 세율로 근사한다."""
+    r = p["property_tax"]
+    return base * (r["home_ratio"] if kind == "home" else r["land_ratio"]) * r[kind]["rate"][-1]
+
+
+def comprehensive_land_tax(kind: str, value: Array, p: dict) -> Array:
+    c = p["comprehensive_land"]
+    r = c[kind]
+    base = np.maximum(np.asarray(value, float) - r["deduction"], 0) * c["ratio"]
+    return np.maximum(progressive(base, r["lower"], r["rate"]) - _paid_property_tax(kind, base, p), 0) * (1 + c["rural"])
+
+
+def family_business_cap(years: Array, p: dict) -> Array:
+    """경영연수에 따른 가업상속공제 한도. 요건 연수에 못 미치면 0이다."""
+    r, y = p["family_business"], np.floor(np.asarray(years, float))
+    if r["per_year"]:
+        cap = np.minimum(y * r["per_year"], r["max_cap"])
+    else:
+        i = np.searchsorted(np.array(r["tiers"]), y, side="right") - 1
+        cap = np.array(r["caps"], float)[np.maximum(i, 0)]
+    return np.where(y >= r["min_years"], cap, 0.0)
 
 
 def corporate_tax(income: Array, p: dict, small_family: bool = True) -> Array:
@@ -63,14 +139,16 @@ def corporate_tax(income: Array, p: dict, small_family: bool = True) -> Array:
     return progressive(income, c["lower"], rate) * (1 + c["local_rate"])
 
 
-def financial_income_tax(fin: Array, other: Array, p: dict) -> Array:
-    """이자·배당 추가 세액. 2천만원 이하는 원천징수로 종결, 초과분은 비교과세."""
+def financial_income_tax(fin: Array, other: Array, p: dict, dividend: Array = 0.0) -> Array:
+    """이자·배당 추가 세액. 2천만원 이하는 원천징수로 종결, 초과분은 비교과세.
+    dividend는 fin 가운데 국내 법인 배당이다. 2천만원을 넘는 부분은 가산(Gross-up)하고 같은 금액을 세액에서 뺀다."""
     f = p["financial_income"]
     local = 1 + p["income_brackets"]["local_rate"]
     fin, other = np.maximum(fin, 0.0), np.maximum(other, 0.0)
     flat = fin * f["withholding"] * local
-    comp = (f["threshold"] * f["withholding"] * local
-            + income_tax(other + np.maximum(fin - f["threshold"], 0.0), p) - income_tax(other, p))
+    over = np.maximum(fin - f["threshold"], 0.0)
+    up = np.minimum(over, np.maximum(dividend, 0.0)) * p["dividend_credit"]["gross_up"]
+    comp = f["threshold"] * f["withholding"] * local + income_tax(other + over + up, p) - income_tax(other, p) - up * local
     return np.where(fin <= f["threshold"], flat, np.maximum(comp, flat))
 
 
@@ -126,8 +204,8 @@ def inheritance_tax(*, net_estate: Array, prior_all: Array, prior_heirs: Array, 
                     prior_tax: Array, spouse_alive: Array, spouse_received: Array,
                     spouse_legal: Array, spouse_prior_base: Array, n_children: Array,
                     minor_years: Array, n_elderly: Array, has_descendant: Array,
-                    fin_assets: Array, p: dict) -> dict[str, Array]:
-    """상속세 산출. 반환값에 계산 단계별 중간값을 모두 담는다."""
+                    fin_assets: Array, p: dict, special: Array = 0.0) -> dict[str, Array]:
+    """상속세 산출. 반환값에 계산 단계별 중간값을 모두 담는다. special은 가업상속공제와 동거주택공제의 합이다."""
     d = p["inheritance_deduction"]
     taxable_value = np.maximum(net_estate, 0.0) + prior_all
     personal = (d["basic"] + d["per_child"] * n_children + d["minor_per_year"] * minor_years
@@ -142,12 +220,12 @@ def inheritance_tax(*, net_estate: Array, prior_all: Array, prior_heirs: Array, 
                    np.clip(fin_assets * d["financial_rate"], d["financial_floor"], d["financial_cap"]))
     cap = np.where(taxable_value > d["cap_threshold"], np.maximum(taxable_value - prior_base, 0.0),
                    taxable_value)
-    ded = np.minimum(base_ded + spouse + fin, cap)
+    ded = np.minimum(base_ded + spouse + fin + special, cap)
     base = np.maximum(taxable_value - ded, 0.0)
     gross = estate_gift_tax(base, p)
     credit = np.minimum(prior_tax, gross * np.divide(prior_base, base, out=np.zeros_like(base), where=base > 0))
     credit = np.minimum(credit, gross)
     net = (gross - credit) * (1 - p["filing_credit"]["rate"])
     return {"taxable_value": taxable_value, "base_deduction": base_ded, "spouse_deduction": spouse,
-            "financial_deduction": fin, "deduction_cap": cap, "deduction": ded, "tax_base": base,
+            "financial_deduction": fin, "special_deduction": special + np.zeros_like(base), "deduction_cap": cap, "deduction": ded, "tax_base": base,
             "gross_tax": gross, "gift_tax_credit": credit, "tax": net}

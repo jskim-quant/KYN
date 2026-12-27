@@ -157,11 +157,11 @@ def generate_atoms(fam: Family) -> list[list[Action]]:
             room = value * fam.assumptions.bridge_ltv - h.loan - h.deposit
             atoms += [[Action(kind="borrow", year=y, source=h.owner_id, asset_id=a.id, amount=int(room * f))]
                       for y in years[:2] for f in (.25, .5, .95) if room * f >= .3 * EOK]
-        if a.kind != AssetKind.HOME and not a.no_sale:
+        if not a.lived_in and not a.no_sale:
             if h is a.holdings[0]:  # 남에게는 통째로만 판다. 공동소유면 함께 판다
                 atoms += [whole_sale(a, y) for y in years]
             for m, (rel, gap) in _donees(fam, h.owner_id):
-                if rel != "lineal_ascendant":
+                if rel != "lineal_ascendant" or a.kind == AssetKind.HOME:  # 주택 가족매매는 취득세 중과를 계산하지 않아 뺀다
                     continue
                 for v in {min(1.0, round(x / value, 3)) for x in (3 * EOK, 6 * EOK, 12 * EOK)}:
                     for ratio in (1.0, .75):  # 저가 양수도는 차액 과세 기준(제35조) 안쪽도 함께 본다
@@ -230,9 +230,10 @@ def template_plans(fam: Family) -> list[Plan]:
     add("S02", "상속 + 배우자공제 한도 활용", spouse_share="deduction_max")
     add("S15a", "상속 + 연부연납 없이 즉시 납부", installment=False)
     add("S15b", "상속 + 연부연납 + 담보대출", bridge_loan=True)
+    add("S15c", "상속 + 물납", in_kind=True)
     _corporate_templates(fam, add, d, kids, grand)
     if not re:
-        return [p for p in P if p.actions or p.code in {"S01", "S02", "S15a", "S15b"}]
+        return [p for p in P if p.actions or p.code in {"S01", "S02", "S15a", "S15b", "S15c"}]
     main, h = re[0]
     val = main.market_value * h.share
     frac = lambda x: min(1.0, round(x / val, 3))
@@ -317,7 +318,7 @@ def template_plans(fam: Family) -> list[Plan]:
             add(f"S14{'a' if op == '<=' else 'b'}", f"조건부 증여: {main.name} {label} 실행", [
                 g(to, 4 * EOK, 1, donor_pays_tax=True).model_copy(update={
                     "trigger": Trigger(asset_id=main.id, op=op, ratio=ratio, until=min(10, T))})])
-    return [p for p in P if p.actions or p.code in {"S01", "S02", "S15a", "S15b"}]
+    return [p for p in P if p.actions or p.code in {"S01", "S02", "S15a", "S15b", "S15c"}]
 
 
 def _corporate_templates(fam: Family, add, d: str, kids: list[str], grand: list[str]):

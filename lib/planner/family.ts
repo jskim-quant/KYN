@@ -113,8 +113,8 @@ export function removeParty(f: Family, id: string): Family | string {
   return {
     ...f,
     members: f.members.filter((m) => m.id !== id).map((m) => ({ ...m, spouse_id: m.spouse_id === id ? null : m.spouse_id, parent_ids: m.parent_ids.filter((p) => p !== id) })),
-    corporations: corps.filter((c) => c.id !== id),
-    assets: f.assets.map((a) => (Array.isArray(a.recipients) ? { ...a, recipients: (a.recipients as string[]).filter((r) => r !== id) } : a)),
+    corporations: corps.filter((c) => c.id !== id).map((c) => (c.succession && [c.succession.founder_id, c.succession.heir_id].includes(id) ? { ...c, succession: null } : c)),
+    assets: f.assets.map((a) => ({ ...a, ...(Array.isArray(a.recipients) ? { recipients: a.recipients.filter((r) => r !== id) } : {}), ...(a.cohabit_heir === id ? { cohabit_heir: null, cohabit_since: null } : {}) })),
     prior_gifts: f.prior_gifts.filter((g) => g.donor_id !== id && g.donee_id !== id),
     family_loans: f.family_loans.filter((l) => l.lender_id !== id && l.borrower_id !== id),
   };
@@ -125,3 +125,12 @@ export const heirsFirst = (a: Asset, f: Family) => {
   const lv = levels(f.members);
   return f.members.filter((m) => !owners.includes(m.id) || owners.length > 1).sort((x, y) => lv[y.id] - lv[x.id]);
 };
+
+/** 공장 1: 자녀1만 받기, 팔지 않기 */
+export function ruleText(a: Asset, f: Family): string {
+  if (a.no_transfer) return '그대로 두기';
+  const live = a.kind === 'home' && a.resident !== false;
+  const names = Array.isArray(a.recipients) ? a.recipients.map((id) => f.members.find((m) => m.id === id)?.name).filter(Boolean) : null;
+  const who = names ? (names.length ? `${names.join('·')}만 받기` : '가족에게 넘기지 않기') : '누구나 받기';
+  return `${who}${live ? '' : a.no_sale ? ', 팔지 않기' : ', 팔아도 됨'}`;
+}

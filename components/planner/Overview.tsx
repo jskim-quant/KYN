@@ -11,6 +11,7 @@ import GenerationMap from './GenerationMap';
 import { FindButton } from './Finder';
 import { usePlanner } from './Provider';
 import Table from '@/components/succession/Table';
+import TaxSteps from '@/components/succession/TaxSteps';
 import s from './planner.module.css';
 
 export default function Overview() {
@@ -74,6 +75,7 @@ export default function Overview() {
           <tbody>{seniors.map((d) => <tr key={d.id}><td>{d.name}{top.includes(d.id) ? '' : <small>아랫세대</small>}</td><td>{eok(d.tax)}</td><td>{d.spouse_id ? eok(d.tax_both) : '-'}</td>
             <td>{eok(d.liquid)}</td><td className={d.gap > 0 ? s.bad : ''}>{d.gap > 0 ? eok(d.gap) : '없음'}</td></tr>)}</tbody></Table>
         <p className={s.note}>모자라는 돈은 상속재산에 든 현금과 금융자산만으로 세금을 낼 때 기준이에요. 상속세는 10년까지 나눠 낼 수도 있어요.</p>
+        {seniors.filter((d) => d.steps).map((d) => <details key={d.id} className={s.more}><summary>{d.name} 상속세 계산 과정 보기</summary><TaxSteps kind="inheritance" rows={d.steps!} /></details>)}
       </section>}
 
       {snap && snap.sales.some((x) => x.tax > 0) && <section className={s.section}>

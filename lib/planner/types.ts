@@ -7,7 +7,7 @@ export interface Filing {
 export interface Snapshot {
   base_year: number;
   balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, unknown>[]; consolidated: Record<string, number> };
-  deaths: { id: string; name: string; spouse_id: string | null; estate: number; tax: number; tax_both: number; acquisition: number; liquid: number; gap: number }[];
+  deaths: { id: string; name: string; spouse_id: string | null; estate: number; tax: number; tax_both: number; acquisition: number; liquid: number; gap: number; steps?: Record<string, number> | null }[];
   sales: { asset: string; owner: string; value: number; tax: number }[];
   projection?: Projection;
   warnings: string[];
