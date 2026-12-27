@@ -6,6 +6,7 @@ import { getRules } from '@/lib/succession/api';
 import type { RuleRow } from '@/lib/succession/types';
 import { RULE_STATUS } from '@/lib/succession/format';
 import { LawApi } from '@/components/succession/Results';
+import People from './People';
 import { usePlanner } from './Provider';
 import Table from '@/components/succession/Table';
 import s from './planner.module.css';
@@ -50,6 +51,7 @@ export default function Settings() {
         <div className={s.bar}><label className={s.field}>이름<input value={name} onChange={(e) => setName(e.target.value)} /></label>
           <button type="button" className={s.plain} disabled={!fid || !name.trim()} onClick={saveName}>이름 저장</button></div>
       </section>
+      {fid && <People fid={fid} />}
       <section className={s.section}>
         <h2>계획 저장소</h2>
         {p.where === 'device' ? <><p className={s.lead} style={{ marginTop: 8 }}>계획을 담을 표가 아직 없어 이 기기에만 저장해요. 한 번만 준비하면 돼요.</p>

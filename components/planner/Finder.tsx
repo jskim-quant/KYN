@@ -30,6 +30,7 @@ export function Running() {
       <p className={s.lead}>{p.stage} 중이에요. 보통 2~3분 걸려요. 다른 화면을 봐도 계속 계산해요.</p>
       <div className={`${s.meter} ${s.busy}`} aria-hidden="true"><i /></div>
       <p className={s.note} aria-hidden="true">{sec}초째</p>
+      <div className={s.bar}><button type="button" className={s.plain} onClick={p.stop}>계산 멈추기</button></div>
     </div>);
 }
 

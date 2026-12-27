@@ -243,3 +243,48 @@ button.person { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) { .person, .rest { transition: none; } .busy i { animation: none; width: 100%; opacity: .4; } }
 @media print { .top, .strip, .dock, .bar { display: none; } .page { padding: 0; } }
+
+/* 검토, 질문, 요약 */
+.state { font-size: 13px; font-weight: 700; padding: 3px 10px; background: var(--paper-sink); color: var(--ink-soft); white-space: nowrap; }
+.state[data-state='requested'] { background: var(--gold-tint); color: var(--gold-deep); }
+.state[data-state='approved'] { background: var(--act-tint); color: var(--act); }
+.state[data-state='rejected'] { background: var(--red-tint); color: var(--red); }
+.checks { list-style: none; margin: 8px 0 0; padding: 0; }
+.checks > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
+.checks > li:first-child { border-top: 0; }
+.checks p { margin: 2px 0 0; font-size: 14px; color: var(--ink-soft); }
+.checks a { text-decoration: underline; }
+.checks strong { color: var(--act); }
+.checks > li[data-state='check_issue'] strong { color: var(--red); }
+.brief { margin: 12px 0 0; }
+.brief > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 24px; padding: 16px 0; border-top: 1px solid var(--line); }
+.brief > div:first-child { border-top: 0; }
+.brief dt { font-size: 14px; color: var(--ink-soft); }
+.brief dd { margin: 0; }
+.brief dd > p { margin: 4px 0 0; font-size: 14px; color: var(--ink-soft); }
+.brief small { color: var(--ink-soft); }
+.talk { padding: 20px 0; border-bottom: 1px solid var(--line); }
+.talk p { margin: 6px 0; }
+.talk .asked { color: var(--ink-soft); margin-top: 0; }
+.lines { margin: 12px 0; max-width: 620px; font-size: 14px; }
+.lines > div { display: flex; justify-content: space-between; gap: 20px; padding: 8px 0; border-top: 1px solid var(--line); }
+.lines dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.chip span { font-weight: 400; margin-left: 6px; }
+@media (max-width: 760px) {
+  .brief > div { grid-template-columns: minmax(0, 1fr); }
+  .checks > li { align-items: start; }
+  .checks > li > .bar { grid-column: 1 / -1; }
+}
+
+/* 자산 구성: 폭이 금액이다 */
+.parts { display: flex; gap: 2px; margin-top: 10px; }
+.parts > span { flex: 1 1 0; min-width: 64px; font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.parts i { display: block; height: 14px; background: var(--hold); margin-bottom: 6px; }
+.parts > span:nth-child(2) i { background: var(--pick); }
+.parts > span:nth-child(3) i { background: #0E8C72; }
+.parts > span:nth-child(4) i { background: #8E4B9E; }
+.parts b { display: block; color: var(--ink); }
+.facts dd[data-text] { font-size: 16px; line-height: 1.5; padding: 5px 0; }
+.mode { background: var(--bg); margin-top: 16px; padding: 12px 32px 0; }
+.mode + .tabs { margin-top: 0; }
+@media (max-width: 760px) { .mode { margin: 10px -16px 0; padding: 8px 16px 0; } .mode + .tabs { margin-top: 0; } }

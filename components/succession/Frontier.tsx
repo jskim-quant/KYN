@@ -285,6 +285,7 @@ export function Chooser({ r, plan, goal, eps, stops: list, set, onPick }: { r: A
           <div><dt>돈이 모자랄 확률</dt><dd>{p1(best.metrics.p_shortfall)}</dd><small>그대로 두면 {pct(f.hold.short)}</small></div>
           <div><dt>복합위기 때 손실</dt><dd>{eok(Math.max(bp.m.stress_loss ?? 0, 0))}</dd><small>그대로 두면 {eok(Math.max(f.hold.stress_loss ?? 0, 0))}</small></div>
         </dl>
+        {eps < 1 && best.metrics.p_shortfall > eps && <p className={s.note}>고를 때는 {p1(bp.m.short)}로 조건 안이었는데, 처음 보는 미래로 다시 확인하니 {p1(best.metrics.p_shortfall)}예요. 여유를 두려면 허용 확률을 낮춰 보세요.</p>}
         {plan.id !== best.id && <button type="button" className={s.primary} onClick={() => onPick(best.id)}>이 방법 보기</button>}
       </div> : <p className={s.caution}>{id === 'HOLD' ? '이 조건에서는 지금 구조를 그대로 두는 게 가장 나아요.' : <>이 조건에 맞는 방법이 없어요. 찾은 방법 중 돈이 모자랄 확률이 가장 낮은 것도 {pct(low, 1)}예요. 허용 확률을 올리거나 팔아도 되는 자산을 늘려 보세요.</>}</p>}
       <ul className={s.rank}>{rows.map((p) => { const q = r.plans.find((x) => x.id === (p.id === 'HOLD' ? r.benchmark_id : p.id))!, no = why(p, eps); return (

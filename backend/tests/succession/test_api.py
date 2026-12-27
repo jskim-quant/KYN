@@ -27,7 +27,7 @@ def finished():
 def test_result_is_complete_and_traceable(finished):
     _, r = finished
     ids = {p["id"] for p in r["plans"]}
-    assert r["benchmark_id"] in ids and len(r["recommendations"]) == 6
+    assert r["reference_id"] in ids and r["benchmark_id"] in ids and len(r["recommendations"]) == 6
     assert r["meta"]["professional_review"] == "없음" and r["meta"]["synthetic"]
     assert r["balance_sheet"]["consolidated"]["net_worth"] == 52 * 10**8
     known = {x["rule_id"] for x in r["rules"]}

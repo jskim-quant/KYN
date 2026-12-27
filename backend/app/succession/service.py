@@ -313,7 +313,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
         "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "corporate": res["corporate"], "detail": detail,
         "model": {**explain.market_view(fam, opt.mk, corr), "bins": bins.tolist(), "trace": res["trace"], "methods": res["methods"], "search_paths": s.search_paths,
                   "risk_aversion": s.risk_aversion, "liquidity_aversion": s.liquidity_aversion, "min_benefit": s.min_benefit},
-        "robustness": robust, "sequence": sequence, "rules": rb.citations(),
+        "reference_id": best.plan.id, "robustness": robust, "sequence": sequence, "rules": rb.citations(),
         "filing": rb.params(date(fam.assumptions.base_year, 12, 31))["filing_deadlines"],
         "input_warnings": input_warnings(fam), "limitations": LIMITATIONS,
     }

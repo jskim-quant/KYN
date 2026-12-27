@@ -2,13 +2,15 @@
 import Link from 'next/link';
 import { eok } from '@/lib/succession/format';
 import { generations, netWorth } from '@/lib/planner/family';
-import { won } from '@/lib/succession/tone';
+import { planName, soft, won } from '@/lib/succession/tone';
+import { lensOptions } from '@/lib/succession/brief';
 import { josa, tasks } from '@/lib/planner/tasks';
 import { FanCompare } from '@/components/succession/charts';
 import type { Detail } from '@/lib/succession/types';
 import CashFlow from './CashFlow';
 import GenerationMap from './GenerationMap';
 import { FindButton } from './Finder';
+import Ask from './Ask';
 import { usePlanner } from './Provider';
 import Table from '@/components/succession/Table';
 import TaxSteps from '@/components/succession/TaxSteps';
@@ -35,6 +37,10 @@ export default function Overview() {
   const sheet = snap?.balance_sheet.consolidated ?? {};
   const owed = (sheet.loans ?? 0) + (sheet.deposits ?? 0), liquid = (sheet.cash ?? 0) + (sheet.financial ?? 0);
   const far = snap?.projection;
+  const res = p.fresh ? p.done!.result : null, first = res && lensOptions(res).map((x) => res.plans.find((q) => q.id === x.plan_id)!).find((q) => q.status === 'beneficial');
+  const lead = p.selection ? { name: planName({ ...p.selection.plan } as never, { [p.selection.plan.id]: { transactions: p.selection.transactions } as never }, p.selection.names, ''), cut: -p.selection.metrics.tax_vs_hold }
+    : first ? { name: planName(first, res!.detail, res!.names, res!.benchmark_id), cut: -first.metrics.tax_vs_hold } : null;
+  const kinds = ([['부동산', sheet.real_estate], ['금융자산', sheet.financial], ['현금', sheet.cash], ['사업', sheet.business]] as [string, number | undefined][]).map(([n, v]) => ({ n, v: v ?? 0 }));
 
   const party = (id: string) => name(id) || (f.corporations ?? []).find((c) => c.id === id)?.name || '';
   const nameOf = (id: string) => f.assets.find((a) => a.id === id)?.name ?? '';
@@ -52,6 +58,8 @@ export default function Overview() {
         <div><dt>가족 순자산</dt><dd>{won(total)}</dd><small>빚 {won(owed)}을 뺀 금액</small></div>
         <div><dt>바로 쓸 수 있는 돈</dt><dd>{won(liquid)}</dd><small>현금과 금융자산</small></div>
         {far && [10, 20].map((n) => far.fan[n] && <div key={n}><dt>{n}년 뒤 순자산</dt><dd>{won(far.fan[n].p50)}</dd><small>대체로 {won(far.fan[n].p5)}에서 {won(far.fan[n].p95)} 사이</small></div>)}
+        {far && <div><dt>그대로 두면 돈이 모자랄 확률</dt><dd>{Math.round(far.p_shortfall * 100)}%</dd><small>세금이나 생활비를 내려고 대출이나 급매가 필요해져요</small></div>}
+        <div><dt>{p.selection ? '고른 방법' : '먼저 볼 방법'}</dt><dd data-text>{lead ? lead.name : '아직 찾지 않았어요'}</dd><small>{lead ? `세금이 평균 ${won(lead.cut)} 줄어요` : '아래에서 줄일 방법을 찾아보세요'}</small></div>
       </dl>}
       <NextStep />
       </div>
@@ -59,6 +67,9 @@ export default function Overview() {
       <section className={s.section}>
         <div className={s.head}><h2>재산이 누구에게 있나요?</h2><p className={s.note}>가족 순자산 {won(total)}. 칸이 넓을수록 많아요.</p></div>
         <GenerationMap family={f} worth={worth} />
+        {snap && <><h3 style={{ marginTop: 28 }}>무엇으로 갖고 있나요?</h3>
+          <div className={s.parts}>{kinds.filter((x) => x.v > 1e6).map((x) => <span key={x.n} style={{ flexGrow: x.v }}><i /><b>{x.n}</b>{eok(x.v)}</span>)}</div>
+          <p className={s.note}>빚 {won(owed)}을 빼기 전이에요. 법인이 가진 자산도 풀어서 함께 셌어요.</p></>}
       </section>
 
       {far && <section className={s.section}>
@@ -85,6 +96,13 @@ export default function Overview() {
           <tbody>{snap.sales.filter((x) => x.tax > 0).map((x) => <tr key={x.asset + x.owner}><td>{nameOf(x.asset)}<small>{name(x.owner)} 몫</small></td><td>{eok(x.value)}</td><td>{eok(x.tax)}</td><td>{eok(x.value - x.tax)}</td></tr>)}</tbody></Table>
         <p className={s.note}>빚을 갚거나 중개료를 내기 전 금액이에요.</p>
       </section>}
+      {snap && snap.warnings.length > 0 && <section className={s.section}>
+        <h2>이렇게 가정하고 계산했어요</h2>
+        <p className={s.note}>비워 둔 칸은 아래처럼 봤어요. <Link href={`${p.base}/family`} style={{ textDecoration: 'underline' }}>가족·자산</Link>에서 채우면 더 정확해져요.</p>
+        <ul className={s.list}>{snap.warnings.slice(0, 4).map((w) => <li key={w}>{soft(w)}</li>)}</ul>
+        {snap.warnings.length > 4 && <details className={s.more}><summary>나머지 {snap.warnings.length - 4}개 보기</summary><ul className={s.list}>{snap.warnings.slice(4).map((w) => <li key={w}>{soft(w)}</li>)}</ul></details>}
+      </section>}
+      <Ask />
     </>
   );
 }

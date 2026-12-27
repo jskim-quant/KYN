@@ -9,6 +9,7 @@ import { GOAL, planName, won } from '@/lib/succession/tone';
 import { getMarketData, reportUrl } from '@/lib/succession/api';
 import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/components/succession/Results';
 import { Future, Optimal } from '@/components/succession/Model';
+import { Allocation, Sankey, Timeline, Waterfall } from '@/components/succession/Flow';
 import { Chooser, Space, Spectrum, Stress } from '@/components/succession/Frontier';
 import { chosen, firstStop, goals, stops } from '@/lib/succession/frontier';
 import r from '@/components/succession/succession.module.css';
@@ -16,6 +17,9 @@ import GenerationMap, { generationTotals } from './GenerationMap';
 import { Num } from './FamilyStep';
 import CorporateDesign from './CorporateDesign';
 import { Running } from './Finder';
+import Ask from './Ask';
+import BriefView from './BriefView';
+import { lensOptions } from '@/lib/succession/brief';
 import { usePlanner } from './Provider';
 import Recipients from './Recipients';
 import s from './planner.module.css';
@@ -51,7 +55,7 @@ export default function StrategyStep() {
   const plan = res && (res.plans.find((x) => x.id === p.planId && x.status !== 'rejected') ?? res.plans.find((x) => x.id === res.benchmark_id)!);
   const call = (q: PlanRow) => planName(q, res!.detail, res!.names, res!.benchmark_id);
   const front = res?.frontier;
-  const tabs = TABS.filter(([k]) => front || !['range', 'stress', 'space'].includes(k));
+  const tabs = TABS.filter(([k]) => (front || !['range', 'stress', 'space'].includes(k)) && (p.expert || k === tab || ['why', 'range', 'stress', 'deals', 'basis'].includes(k)));
   const good = res ? new Set(goals(res).map((x) => x.plan_id).filter((id) => res.plans.some((q) => q.id === id && q.status === 'beneficial'))).size : 0;
   const isHold = !!plan && plan.id === res!.benchmark_id;
   const now = netWorth(res?.family ?? f);
@@ -71,7 +75,7 @@ export default function StrategyStep() {
           <div className={s.head}><h2>누가 무엇을 받나요?</h2><button type="button" className={`${s.plain} ${s.small}`} onClick={() => setEditing(true)}>받을 사람·조건 바꾸기</button></div>
           <dl className={s.rules}>{f.assets.filter((a) => a.kind !== 'business').map((a) => <div key={a.id}><dt>{a.name}</dt><dd>{ruleText(a, f)}</dd></div>)}</dl>
           <div className={s.sum}><span>{f.assumptions.horizon}년 기준, {p.opt.law_mode === 'promulgated' ? '공포된 개정 세법 반영' : '현행 세법 유지'}</span>
-            {done && p.fresh && <a className={s.quiet} href={reportUrl(done.job)} download>PDF 보고서</a>}</div>
+            {done && p.fresh && <a className={s.quiet} href={reportUrl(done.job, p.planId)} download>PDF 보고서</a>}</div>
         </section>)}
 
       {showRules && <div className={s.bar}>
@@ -87,7 +91,12 @@ export default function StrategyStep() {
             {aim.eps > front.shortfall && chosen(front, aim.goal, front.shortfall) === null && <p className={r.caution}>돈이 모자랄 확률 {pct(front.shortfall)} 안에서는 방법이 없었어요.</p>}
             <Chooser r={res} plan={plan} goal={aim.goal} eps={aim.eps} stops={stops(front)} onPick={pick}
               set={(goal, eps) => { setAim({ goal, eps }); p.look(chosen(front, goal, eps)?.replace('HOLD', res.benchmark_id) ?? res.benchmark_id); }} /></div>}
-          {front && <h3 style={{ marginTop: 28 }}>다르게 보면</h3>}
+          {res && front && lensOptions(res).length > 0 && <><h3 style={{ marginTop: 28 }}>목적이 다르면 답도 달라요</h3>
+            {front.lenses!.eps > front.shortfall && <p className={s.note}>{front.lenses!.eps >= 1 ? '돈이 모자랄 확률을 따지지 않고 골랐어요.' : `돈이 모자랄 확률 ${pct(front.lenses!.eps)} 안에서 골랐어요.`}</p>}
+            <div className={s.options}>{lensOptions(res).map((x) => { const q = res.plans.find((y) => y.id === x.plan_id)!, m = front.points.find((y) => y.id === x.plan_id)?.m; return (
+              <button key={x.plan_id} type="button" className={s.option} aria-pressed={q.id === plan.id} onClick={() => pick(q.id)}><span>{x.title}</span><b>{call(q)}{q.id !== plan.id && call(q) === call(plan) && ' (비율·투자가 조금 달라요)'}</b>
+                <em>세금 <strong>{signed(q.metrics.tax_vs_hold)}</strong> 순자산 <strong>{signed(q.metrics.wealth_vs_hold)}</strong>{m?.kept != null && <><br />부동산 {pct(m.kept)} 남김</>}{m?.balance != null && `, 형제 몫 차이 ${pct(1 - m.balance)}`}</em></button>); })}</div></>}
+          {front && <h3 style={{ marginTop: 28 }}>법인, 개인, 가격 조건으로 나눠 보면</h3>}
           <div className={s.options} ref={cards}>
             {res.recommendations.filter((x) => !front || ['family_corporation', 'personal_only', 'conditional'].includes(x.slot)).filter((x, i, xs) => x.plan_id && xs.findIndex((y) => y.plan_id === x.plan_id) === i).map((x) => {
               const q = res.plans.find((y) => y.id === x.plan_id)!;
@@ -115,19 +124,22 @@ export default function StrategyStep() {
 
         <CorporateDesign r={res} onPick={pick} />
 
+        <div className={s.mode}><label className={s.check}><input type="checkbox" checked={p.expert} onChange={(e) => p.setExpert(e.target.checked)} />전문가용 화면까지 보기</label></div>
         <div className={s.tabs} role="tablist" id="more" style={{ scrollMarginTop: 72 }}>{tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
         <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>
-          {tab === 'why' && <Summary r={res} plan={plan} />}
-          {front && tab === 'range' && <Spectrum key={plan.id} r={res} plan={plan} />}
+          {tab === 'why' && <><BriefView r={res} plan={plan} onPick={pick} /><Waterfall r={res} plan={plan} /><Summary r={res} plan={plan} /></>}
+          {front && tab === 'range' && <><Allocation r={res} plan={plan} /><Spectrum key={plan.id} r={res} plan={plan} /></>}
           {front && tab === 'stress' && <Stress r={res} plan={plan} />}
           {front && tab === 'space' && <Space key={plan.id} r={res} plan={plan} goal={aim.goal} eps={aim.eps} onPick={pick} />}
           {tab === 'future' && <Future r={res} plan={plan} />}
           {tab === 'optimal' && <Optimal r={res} plan={plan} onPick={pick} />}
-          {tab === 'deals' && <Structure r={res} plan={plan} />}
+          {tab === 'deals' && <><Timeline r={res} plan={plan} /><Sankey r={res} plan={plan} /><Structure r={res} plan={plan} /></>}
           {tab === 'all' && <Compare r={res} plan={plan} onPick={pick} />}
           {tab === 'when' && <Timing r={res} />}
           {tab === 'basis' && <Evidence r={res} />}
         </div>
+
+        <Ask plan={plan.id === res.benchmark_id ? undefined : plan.id} />
 
         <div className={s.dock}>
           <p><b>{call(plan)}</b><span>{isHold ? '그대로 두면 할 일이 없어요. 위에서 다른 방법을 골라 보세요' : plan.status !== 'beneficial' ? '그대로 두는 것보다 낫지 않아 고를 수 없어요' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 대출이나 급매가 필요할 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>

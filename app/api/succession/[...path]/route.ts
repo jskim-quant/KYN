@@ -7,16 +7,23 @@ export const dynamic = 'force-dynamic';
 const BACKEND = process.env.KYN_BACKEND_URL ?? 'http://localhost:8000';
 const ALLOWED = [
   /^GET (info|rules|demo|law-status|market-data|regions)$/,
-  /^POST (analyze|precision|calibrate|region|snapshot|stopping|corporate|balance-sheet)$/,
+  /^POST (ask|analyze|precision|calibrate|region|snapshot|stopping|corporate|balance-sheet)$/,
   /^(GET|DELETE) jobs\/[\w-]{20,64}$/,
   /^GET jobs\/[\w-]{20,64}\/report\.pdf$/,
 ];
 const MAX_BODY = 200_000, MAX_DATA = 2_000_000;
 
 /** 로그인한 사용자 id. 개발 환경이나 공개 데모에서는 'demo'. */
-async function whoAmI(): Promise<string | null> {
+async function whoAmI(req: NextRequest): Promise<string | null> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  // 휴대폰 앱은 쿠키 대신 로그인 열쇠를 보낸다. 열쇠가 틀리면 데모로 넘어가지 않는다
+  const bearer = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
+  if (bearer) {
+    if (!url || !key) return null;
+    const { data } = await createServerClient(url, key, { cookies: { get: () => undefined } }).auth.getUser(bearer);
+    return data.user?.id ?? null;
+  }
   if (url && key) {
     const jar = cookies();
     const supabase = createServerClient(url, key, { cookies: { get: (name: string) => jar.get(name)?.value } });
@@ -32,7 +39,7 @@ async function forward(req: NextRequest, { params }: { params: { path: string[] 
   if (!ALLOWED.some((r) => r.test(`${req.method} ${path}`))) {
     return NextResponse.json({ detail: '지원하지 않는 요청이에요' }, { status: 404 });
   }
-  const user = await whoAmI().catch(() => null);
+  const user = await whoAmI(req).catch(() => null);
   if (!user) return NextResponse.json({ detail: '로그인이 필요해요' }, { status: 401 });
 
   const body = req.method === 'POST' ? await req.text() : undefined;

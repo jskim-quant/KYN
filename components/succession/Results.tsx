@@ -94,15 +94,15 @@ export function Compare({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
             </tr>))}</tbody></Table>
         {rows.length < ok.length && <button type="button" className={s.plain} style={{ marginTop: 16 }} onClick={() => setAll(true)}>나머지 {ok.length - rows.length}개 보기</button>}
       </section>
-      {r.robustness.length > 0 && (
+      {r.robustness.length > 0 && (!r.reference_id || r.reference_id === plan.id) && (
         <section className={s.section}>
           <h2>예상이 빗나가도 괜찮을까요?</h2>
-          <p className={s.note}>균형 전략이 그대로 둘 때보다 얼마나 나은지예요.</p>
+          <p className={s.note}>이 방법이 그대로 둘 때보다 얼마나 나은지예요.</p>
           <Table scroll={s.scroll} table={s.table}>
             <thead><tr><th>상황</th><th>순자산 차이</th><th>세금 차이</th></tr></thead>
             <tbody>{r.robustness.map((x) => <tr key={x.case}><td>{plainCase(x.case)}</td><td>{signed(x.wealth_vs_hold)}</td><td>{signed(x.tax_vs_hold)}</td></tr>)}</tbody></Table>
         </section>)}
-      {r.sequence.length > 0 && (
+      {r.sequence.length > 0 && (!r.reference_id || r.reference_id === plan.id) && (
         <section className={s.section}>
           <h2>순서를 바꾸면</h2>
           <Table scroll={s.scroll} table={s.table}>

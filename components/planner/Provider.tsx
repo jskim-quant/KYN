@@ -5,17 +5,19 @@ import type { Analysis, Family, PlanRow } from '@/lib/succession/types';
 import { getDemo, getSnapshot, runAnalysis, type RunOptions } from '@/lib/succession/api';
 import { chosen, firstStop } from '@/lib/succession/frontier';
 import { familyKey, issues, type Issue } from '@/lib/planner/family';
+import { toSelection } from '@/lib/planner/select';
 import { loadPlanner, saveState, saveTables } from '@/lib/planner/store';
 import type { Selection, Snapshot } from '@/lib/planner/types';
 
 interface Done { job: string; result: Analysis; key: string; opt: string }
 interface Planner {
-  base: '/dashboard' | '/demo'; demo: boolean; loading: boolean; familyName: string; rename: (name: string) => Promise<boolean>; hasFamily: boolean;
+  base: '/dashboard' | '/demo'; demo: boolean; loading: boolean; familyName: string; rename: (name: string) => Promise<boolean>; hasFamily: boolean; familyId: string;
   family: Family | null; edit: (f: Family) => void; key: string; problems: Issue[];
   dirty: boolean; saving: boolean; save: () => Promise<boolean>; where: 'account' | 'device' | 'none'; notes: string[]; clearNotes: () => void;
   error: string; setError: (e: string) => void;
   snapshot: Snapshot | null; snapshotError: string;
-  opt: RunOptions; setOpt: (o: RunOptions) => void; run: () => Promise<void>; stage: string;
+  expert: boolean; setExpert: (x: boolean) => void;
+  opt: RunOptions; setOpt: (o: RunOptions) => void; run: () => Promise<void>; stop: () => void; stage: string;
   done: Done | null; fresh: boolean; planId: string; look: (id: string) => void;
   selection: Selection | null; choose: (p: PlanRow) => Promise<void>; progress: (key: string, p: { done?: boolean; date?: string }) => void; drop: () => void;
   loadDemo: (which: string) => Promise<void>;
@@ -39,6 +41,9 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [snapshotError, setSnapshotError] = useState('');
   const [opt, setOpt] = useState<RunOptions>({ depth: 'standard', law_mode: 'promulgated', tax_tolerance: 0.05 });
+  const [expert, showExpert] = useState(true);
+  useEffect(() => { try { showExpert(localStorage.getItem('kyn_simple') !== '1'); } catch { /* 저장소를 못 쓰는 브라우저 */ } }, []);
+  const setExpert = (x: boolean) => { showExpert(x); try { localStorage.setItem('kyn_simple', x ? '0' : '1'); } catch { /* 이번에만 적용한다 */ } };
   const [stage, setStage] = useState('');
   const [done, setDone] = useState<Done | null>(null);
   const [planId, look] = useState('');
@@ -136,22 +141,15 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
       look((fr && (stop == null ? out.result.benchmark_id : chosen(fr, 'tax', stop))) || (out.result.recommendations.find((x) => x.slot === 'balanced')?.plan_id ?? out.result.benchmark_id));
     } catch (e) { if (!ctl.signal.aborted) setError(msg(e)); } finally { if (!ctl.signal.aborted) setStage(''); }
   }
+  const stop = () => { abort.current?.abort(); setStage(''); };
   async function choose(p: PlanRow) {
     if (!done) return;
-    const r = done.result;
-    const m = p.metrics;
-    await keep({
-      plan: { id: p.id, name: p.name, status: p.status, steps: p.steps, findings: p.findings, config: p.config },
-      metrics: { tax_pv: m.tax_pv, tax_vs_hold: m.tax_vs_hold, wealth_vs_hold: m.wealth_vs_hold, p_shortfall: m.p_shortfall, max_gap: m.max_gap },
-      transactions: r.detail[p.id]?.transactions ?? [], names: r.names, filing: r.filing, family_key: done.key,
-      scenario_id: r.meta.scenario_id, engine_version: r.meta.engine_version, chosen_at: new Date().toISOString(),
-      progress: selection?.plan.id === p.id && selection.scenario_id === r.meta.scenario_id ? selection.progress : {},
-    });
+    await keep(toSelection(done.result, done.key, p, selection));
   }
   const value: Planner = {
-    base: demo ? '/demo' : '/dashboard', demo, loading, familyName: demo ? family?.name ?? '' : familyName, rename, hasFamily: demo || !!fid,
+    base: demo ? '/demo' : '/dashboard', demo, loading, familyName: demo ? family?.name ?? '' : familyName, rename, hasFamily: demo || !!fid, familyId: fid,
     family, edit, key, problems, dirty: dirty && !demo, saving, save, where, notes, clearNotes: () => setNotes([]), error, setError,
-    snapshot, snapshotError, opt, setOpt, run, stage, done, fresh: !!done && done.key === key && done.opt === JSON.stringify(opt), planId, look, selection, choose,
+    snapshot, snapshotError, expert, setExpert, opt, setOpt, run, stop, stage, done, fresh: !!done && done.key === key && done.opt === JSON.stringify(opt), planId, look, selection, choose,
     progress: (k, p) => { if (selection) void keep({ ...selection, progress: { ...selection.progress, [k]: { ...selection.progress[k], ...p } } }); },
     drop: () => void keep(null), loadDemo,
   };

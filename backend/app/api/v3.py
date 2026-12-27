@@ -5,36 +5,29 @@
 """
 from __future__ import annotations
 
-import logging
 import os
 import secrets
-import threading
-import time
-from collections import defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import lru_cache
-from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from app.api import jobs
 from app.succession import ENGINE_VERSION
 from app.succession.corporate import CorpInput, compare
-from app.succession import calibrate, law_connector, regions
+from app.succession import advisor, calibrate, law_connector, regions
 from app.succession.demo import GROWTH, demo_corporate_family, demo_family
 from app.succession.model import Family
 from app.succession.multistop import solve_split
-from app.succession.precision import PrecisionRequest, refine
+from app.succession.precision import PrecisionRequest
 from app.succession.report import build_pdf
 from app.succession.rulebook import RuleBook
-from app.succession.service import LIMITATIONS, AnalyzeRequest, analyze, balance_sheet, input_warnings, snapshot
+from app.succession.service import LIMITATIONS, AnalyzeRequest, balance_sheet, input_warnings, snapshot
 from app.succession.stopping import StoppingInput, solve
 
-log = logging.getLogger("kyn.v3")
 LOCAL = {"127.0.0.1", "::1", "testclient"}
-TTL, MAX_ACTIVE, PER_HOUR = 3600, 6, 30
 
 
 def caller(request: Request) -> str:
@@ -50,28 +43,7 @@ def caller(request: Request) -> str:
 
 
 router = APIRouter(prefix="/v3", dependencies=[Depends(caller)])
-_pool = ThreadPoolExecutor(max_workers=int(os.getenv("KYN_WORKERS", "1")))
-_jobs: dict[str, dict] = {}
-_hits: dict[str, deque] = defaultdict(deque)
-_lock = threading.Lock()
-
-
-def _sweep(now: float):
-    for k in [k for k, j in _jobs.items() if now - j["created"] > TTL and j["status"] in {"done", "error"}]:
-        del _jobs[k]
-
-
-def _work(jid: str, task: Callable[[Callable[[str], None]], dict]):
-    job = _jobs[jid]
-    job["status"] = "running"
-    try:
-        job["result"] = task(lambda s: job.update(stage=s))
-        job["status"] = "done"
-    except ValueError as e:
-        job.update(status="error", error=str(e))
-    except Exception:
-        log.exception("분석 실패 (입력값은 기록하지 않음)")
-        job.update(status="error", error="계산 중 오류가 발생했습니다")
+_store = jobs.make()
 
 
 @router.get("/info")
@@ -111,33 +83,24 @@ def now(fam: Family):
     return snapshot(fam)
 
 
-def _queue(kind: str, who: str, task: Callable) -> dict:
-    now = time.time()
-    with _lock:
-        _sweep(now)
-        h = _hits[who]
-        while h and now - h[0] > 3600:
-            h.popleft()
-        if len(h) >= PER_HOUR:
-            raise HTTPException(429, "시간당 분석 횟수를 넘었습니다")
-        if sum(j["status"] in {"queued", "running"} for j in _jobs.values()) >= MAX_ACTIVE:
-            raise HTTPException(503, "계산 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요")
-        h.append(now)
-        jid = secrets.token_urlsafe(24)
-        _jobs[jid] = {"status": "queued", "created": now, "owner": who, "stage": "대기", "kind": kind}
-    _pool.submit(_work, jid, task)
-    return {"job_id": jid}
+def _queue(kind: str, who: str, req: BaseModel) -> dict:
+    try:
+        return {"job_id": _store.add(kind, who, req.model_dump(mode="json"))}
+    except jobs.TooMany:
+        raise HTTPException(429, "시간당 분석 횟수를 넘었습니다")
+    except jobs.Busy:
+        raise HTTPException(503, "계산 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요")
 
 
 @router.post("/analyze", status_code=202)
 def start(req: AnalyzeRequest, who: str = Depends(caller)):
-    return _queue("analysis", who, lambda say: analyze(req, say))
+    return _queue("analysis", who, req)
 
 
 @router.post("/precision", status_code=202)
 def precision(req: PrecisionRequest, who: str = Depends(caller)):
     """고른 방법 하나를 최대 50만 경로로 다시 계산한다."""
-    return _queue("precision", who, lambda say: refine(req, say))
+    return _queue("precision", who, req)
 
 
 class SeriesText(BaseModel):
@@ -153,6 +116,13 @@ def _public() -> dict:
 def market_data():
     """공표 통계로 추정한 상승률·변동성·금리·요인 상관과 과거 검증."""
     return _public()
+
+
+@router.post("/ask")
+def ask(x: advisor.Ask, who: str = Depends(caller)):
+    """규칙과 계산 결과만 근거로 답한다. 질문은 저장하지 않는다."""
+    job = _job(x.job_id, who) if x.job_id else None
+    return advisor.answer(x, job.get("result") if job and job["kind"] == "analysis" and job["status"] == "done" else None)
 
 
 class RegionAsk(BaseModel):
@@ -184,8 +154,8 @@ def calibrate_text(x: SeriesText):
 
 
 def _job(jid: str, who: str) -> dict:
-    j = _jobs.get(jid)
-    if not j or j["owner"] != who:
+    j = _store.get(jid, who)
+    if not j:
         raise HTTPException(404, "분석 결과가 없거나 만료됐습니다")
     return j
 
@@ -193,25 +163,26 @@ def _job(jid: str, who: str) -> dict:
 @router.get("/jobs/{jid}")
 def job(jid: str, who: str = Depends(caller)):
     j = _job(jid, who)
-    return {"status": j["status"], "stage": j.get("stage"), "error": j.get("error"), "result": j.get("result")}
+    n = _store.ahead(jid) if j["status"] == "queued" else 0
+    return {"status": j["status"], "stage": f"앞에 {n}건" if n else j.get("stage"), "error": j.get("error"), "result": j.get("result")}
 
 
 @router.get("/jobs/{jid}/report.pdf")
-def report(jid: str, who: str = Depends(caller)):
+def report(jid: str, plan: str | None = None, who: str = Depends(caller)):
     j = _job(jid, who)
     if j["kind"] != "analysis":
         raise HTTPException(404, "보고서가 없는 계산입니다")
     if j["status"] != "done":
         raise HTTPException(409, "아직 계산이 끝나지 않았습니다")
-    return Response(build_pdf(j["result"]), media_type="application/pdf",
+    return Response(build_pdf(j["result"], plan), media_type="application/pdf",
                     headers={"Content-Disposition": 'attachment; filename="KYN_succession_report.pdf"', "Cache-Control": "no-store"})
 
 
 @router.delete("/jobs/{jid}", status_code=204)
 def forget(jid: str, who: str = Depends(caller)):
-    if _job(jid, who)["status"] in {"queued", "running"}:
-        raise HTTPException(409, "계산 중인 분석은 지울 수 없습니다")
-    del _jobs[jid]
+    """끝난 계산은 지우고, 돌고 있는 계산은 멈춘다."""
+    if not _store.drop(jid, who):
+        raise HTTPException(404, "분석 결과가 없거나 만료됐습니다")
 
 
 @router.post("/stopping")

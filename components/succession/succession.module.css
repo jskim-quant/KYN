@@ -149,3 +149,11 @@
   .heat { font-size: 12px; }
   .tight { font-size: 13px; }
 }
+
+/* 자산 구성 */
+.alloc { margin-top: 14px; max-width: 860px; }
+.alloc > div { margin-top: 14px; }
+.alloc span { display: flex; justify-content: space-between; font-size: 14px; }
+.alloc b { font-variant-numeric: tabular-nums; }
+.alloc > div > div { display: flex; gap: 2px; height: 28px; margin-top: 4px; }
+.alloc i { flex: 1 1 0; min-width: 2px; display: flex; align-items: center; justify-content: center; color: #fff; font-style: normal; font-size: 12px; overflow: hidden; }

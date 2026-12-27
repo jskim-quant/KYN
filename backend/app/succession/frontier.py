@@ -40,7 +40,7 @@ SIMPLER = .01        # 목표값 차이가 이보다 작으면 같다고 본다
 GOALS = {"tax": "절세 극대화", "robust": "위험 대비 세후 자산 극대화", "growth": "기대 자산성장 극대화"}
 # 세금 효과가 해석이나 확인되지 않은 규칙에 달린 거래. 계산은 보여 주되 추천하지 않는다
 UNCLEAR = {"UNEQUAL_ISSUE", "CONTRIBUTION", "UNEQUAL_REDUCTION", "UNFAIR_MERGER", "MERGER", "LOAN_SPLIT", "DE_GIFT_TAX", "NONRESIDENT", "EXCHANGE"}
-PENDING = {"capital_increase", "merge"}  # 등록면허세·합병 취득세 규칙이 pending_review
+PENDING = {"merge"}  # 합병 취득세의 부가세목이 pending_review
 
 
 class FrontierRequest(BaseModel):
@@ -134,6 +134,7 @@ class World:
              "insolvent": float((r.unresolved > 1e6).mean()), "gap": float(np.percentile(r.max_gap, 99)), "worst": worst_mean(w),
              "short_hi": upper(float(r.shortfall.mean()), n), "tax_saved": float((base.tax_pv - r.tax_pv).mean()), "wealth_gain": float((w - wh).mean()), "p_better": float((w > wh).mean()),
              "wealth_p5": q(w), "loss_sd": float(loss.std(ddof=1))}
+        m |= self._shape(plan, r)
         for lv, name in ((.95, "95"), (.99, "99"), (.995, "995")):
             m[f"var{name}"], m[f"cvar{name}"] = tail(loss, lv)
         ph = float((base.unresolved > 1e6).mean())
@@ -148,6 +149,19 @@ class World:
         if rich:
             out |= self._rich(plan, r, base, w, wh)
         return out
+
+    def _shape(self, plan: Plan, r) -> dict:
+        """돈으로 재지 않는 성질: 남는 부동산의 비율, 형제자매 사이의 고른 정도, 거래 수."""
+        estate = [a for a in self.fam.assets if a.is_real_estate]
+        value = sum(a.market_value for a in estate)
+        kept = sum(a.market_value * min(sum(r.ownership_end.get(a.id, {}).values()), 1) for a in estate) / value if value else None
+        ratios = []
+        for m in self.fam.members:
+            same = {x.id for x in self.fam.members if x.parent_ids and set(x.parent_ids) & set(m.parent_ids)}
+            if m.id == min(same, default=None) and len(same) > 1:
+                w = [max(r.worth_after.get(i, 0.0), 0.0) for i in same]
+                ratios.append(min(w) / max(w) if max(w) > 0 else 1.0)
+        return {"kept": None if kept is None else float(kept), "balance": min(ratios) if ratios else None, "deals": deals(plan)}
 
     def _rich(self, plan: Plan, r, base, w, wh) -> dict:
         y0, T = self.fam.assumptions.base_year, self.fam.assumptions.horizon
@@ -513,6 +527,24 @@ def choose(points: list[dict], goal: str, eps: float, hold: dict) -> dict | None
     return min(near, key=lambda p: (deals(p["plan"]), key(p)))  # 결과가 거의 같으면 거래가 적은 쪽
 
 
+LENSES = {"growth": "가족 순자산을 가장 많이", "tax": "세금을 가장 적게", "liquidity": "돈이 모자랄 걱정을 가장 적게", "estate": "부동산을 가장 많이 남기기",
+          "balance": "형제자매에게 가장 고르게", "simple": "가장 간단하게"}
+
+
+def lens(points: list[dict], key: str, eps: float, hold: dict) -> dict | None:
+    """목적 하나를 가장 앞에 두고 고른다. 부동산·균형·단순함은 가장 좋은 값과 거의 같은 것들 가운데 세금이 적은 쪽."""
+    if key in {"growth", "tax"}:
+        return choose(points, key, eps, hold)
+    ok = [p for p in points if not p["hard"] and not p["review"] and p["id"] != "HOLD" and (p["m"]["short_hi"] <= eps or eps >= 1) and p["m"]["tax_saved"] > 0]
+    if key == "balance":
+        ok = [p for p in ok if p["m"]["balance"] is not None]
+    if not ok:
+        return None
+    score, slack = {"liquidity": (lambda m: -m["short_hi"], .002), "estate": (lambda m: m["kept"] or 0, .01), "balance": (lambda m: m["balance"], .02), "simple": (lambda m: -m["deals"], 0)}[key]
+    top = max(score(p["m"]) for p in ok)
+    return min((p for p in ok if score(p["m"]) >= top - slack - 1e-12), key=lambda p: p["m"]["tax"])
+
+
 def deals(p: Plan) -> int:
     """투자를 뺀 거래 수. 공동소유자가 함께 파는 것은 한 건이다."""
     return len({(a.kind, a.asset_id) if a.kind == "sell" else i for i, a in enumerate(p.actions) if a.kind != "invest"})
@@ -546,7 +578,7 @@ class Frontier:
             f = check_plan(self.fam, p)
             hard = sorted({x.code for x in f if x.level == "reject"}
                            | ({"TOO_MANY"} if deals(p) > 2 * MAX_DEALS else set()))
-            review = sorted({x.message for x in f if x.code in UNCLEAR} | ({"등록면허세나 합병 취득세 규칙의 원문을 아직 확인하지 못했다"} if any(a.kind in PENDING for a in p.actions) else set()))
+            review = sorted({x.message for x in f if x.code in UNCLEAR} | ({"합병 취득세에 붙는 부가세의 근거를 아직 확인하지 못했다"} if any(a.kind in PENDING for a in p.actions) else set()))
             pt = {"id": f"P{len(self.points):04d}", "plan": p, "origin": origin, "x": decisions(self.fam, p), "hard": hard, "review": review, "m": None,
                   "advice": sorted({x.message for x in f if x.level == "expert_review"})}
             self.points[k] = pt
@@ -634,6 +666,9 @@ class Frontier:
             for eps in EPS:
                 for g in GOALS:
                     take(choose([p for p in done if all(p is not q for q in picks) or depth == 0], g, eps, hold))
+        for e in (self.req.shortfall, 1.0):
+            for k in LENSES:
+                take(lens(done, k, e, hold))
         front = [p for p, k in zip(done, nondominated(np.array([aims(p["m"]) for p in done]))) if k]
         for p in sorted(front, key=lambda p: p["m"]["cvar95"])[:: max(1, len(front) // 8)]:
             take(p)
@@ -659,7 +694,7 @@ class Frontier:
         simple = self.explore([Space.tidy(p) for p in template_plans(fam)], "전략 틀")
         quick = dict(search_paths=200, beam=4, depth=2, pool=10) if self.req.depth != "quick" else dict(search_paths=200, beam=2, depth=2, pool=6)
         waiting = self.pool.later(("j_old", self.req.seed, quick))
-        self.say(f"결정변수 공간에서 {z['start']}개 표본 계산")
+        self.say(f"방법 후보 {z['start']}개 계산")
         first = self.explore(self.space.start(z["start"]), "공간 표본")
         plans, old_time = waiting()
         old = self.explore([Space.tidy(p) for p in plans], "기존 탐색")
@@ -687,7 +722,9 @@ class Frontier:
         eps = self.req.shortfall
         chosen = {g: choose(picks, g, eps, base["m"]) for g in GOALS}
         self.stops = {f"{e}": {g: choose(picks, g, e, base["m"]) for g in GOALS} for e in dict.fromkeys((eps, *EPS))}
-        finals = list({id(p): p for d in self.stops.values() for p in d.values() if p is not None and p is not base}.values())
+        narrow = next((e for e in sorted({eps, *EPS}) if e >= eps and any(p and p is not base for p in self.stops[f"{e}"].values())), 1.0)
+        self.lenses = {"eps": narrow, "picks": {k: lens(picks, k, narrow, base["m"]) for k in LENSES}}
+        finals = list({id(p): p for d in (*self.stops.values(), self.lenses["picks"]) for p in d.values() if p is not None and p is not base}.values())
         # 단순한 방법과 비교: 같은 규칙으로 후보 집합만 바꿔 고른다
         sets = {"현재 구조 유지": [base], "전략 틀만 비교": [base] + self._recheck(simple, picks), "기존 엔진 (Beam)": [base] + self._recheck(old, picks), "새 엔진": picks}
         duel = {(name, e): {g: choose(ps, g, e, base["m"]) for g in GOALS} for name, ps in sets.items() for e in dict.fromkeys((eps, 1.0))}
@@ -865,6 +902,7 @@ class Frontier:
                 "counts": {"made": len(every), "simulated": sum(p["m"] is not None for p in every), "feasible": sum(p["m"] is not None and not p["hard"] for p in every),
                            "review": sum(bool(p["review"]) and p["m"] is not None and not p["hard"] for p in every), "checked": sum(bool(p.get("checked")) for p in every)},
                 "rejected": self.rejected, "points": out, "compare": compare, "slice": slices, "rolling": rolling, "limits": self.limits,
+                "lenses": {"eps": self.lenses["eps"], "names": LENSES, "picks": {k: p["id"] if p else None for k, p in self.lenses["picks"].items()}},
                 "search": {"label": "근사 최적해", "history": self.history, "late_gain": late, "converged": bool(late < .02), "seconds": {k: round(v, 1) for k, v in clock.items()},
                            "simulations": self.pool.count, "workers": self.pool.workers, "paths": {k: z[k] for k in ("low", "mid", "final")}, "seed": self.req.seed, "gap": None},
                 "assumptions": {"credit": A.credit.model_dump(), "credit_assumed": self.assumed_credit, "kl": KL, "preserve": PRESERVE, "discount": A.discount_rate,

@@ -1,5 +1,9 @@
 'use client';
 import Link from 'next/link';
+import { useMemo } from 'react';
+import { createClient } from '@/lib/supabase';
+import { accountStore } from '@/lib/planner/workspace';
+import Review, { demoStore } from './Review';
 import { eok, pct } from '@/lib/succession/format';
 import { atDeath, soft, won } from '@/lib/succession/tone';
 import { tasks, type Task } from '@/lib/planner/tasks';
@@ -16,6 +20,7 @@ const dday = (iso: string) => { const now = new Date(); const n = Math.round((Da
 export default function ExecuteStep() {
   const p = usePlanner();
   const x = p.selection;
+  const store = useMemo(() => (p.demo ? demoStore : accountStore(createClient(), p.familyId)), [p.demo, p.familyId]);
   if (!x && p.stage) return <Running />;
   if (!x && p.fresh) return <Picker />;
   if (!x) return (
@@ -55,6 +60,9 @@ export default function ExecuteStep() {
         <ul className={s.list}>{expert.map((f) => <li key={f.message}>{soft(f.message)}{f.law && ` (${f.law})`}</li>)}</ul>
       </section>}
 
+      {(p.demo || p.familyId) && <section className={s.section} id="review" style={{ scrollMarginTop: 80 }}><h2>세무사 검토와 승인</h2><p className={s.note}>승인받기 전에는 계산기의 추정이에요. 실제 거래는 승인받은 버전으로 하세요.</p>
+        <Review store={store} now={x} family={p.family} shareable /></section>}
+
       {years.map((y) => (
         <section key={y} className={s.year}><time dateTime={String(y)}>{y}년</time><div>{firm.filter((t) => t.year === y).map((t) => <Item key={t.key} t={t} />)}</div></section>))}
       {waits.length > 0 && <section className={s.year}><strong>조건부</strong><div>
@@ -72,7 +80,7 @@ export default function ExecuteStep() {
         <Link href={`${p.base}/plan`} className={s.plain}>다른 방법 보기</Link>
         <button type="button" className={s.quiet} onClick={() => { if (window.confirm('실행 계획과 완료 표시를 지울까요?')) p.drop(); }}>이 계획 그만두기</button>
       </div>
-      <p className={s.note} style={{ marginTop: 32 }}>금액은 {x.chosen_at.slice(0, 10)}에 계산한 추정치예요. 세무사 검토를 받은 계획이 아니며, 신고 기한이 휴일이면 다음 날로 넘어가요. 실행 전 세무사에게 확인해 주세요.</p>
+      <p className={s.note} style={{ marginTop: 32 }}>금액은 {x.chosen_at.slice(0, 10)}에 계산한 추정치예요. 신고 기한이 휴일이면 다음 날로 넘어가요. 실행 전 세무사에게 확인해 주세요.</p>
     </>
   );
 }

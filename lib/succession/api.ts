@@ -1,8 +1,11 @@
 import type { Snapshot } from '@/lib/planner/types';
 import type { Analysis, Calibration, CorpResult, Family, MarketData, PrecisionResult, RegionEstimate, RuleRow, StoppingResult } from './types';
 
+/** 웹은 같은 주소의 쿠키로, 앱은 서버 주소와 로그인 열쇠로 부른다. */
+export const server: { base: string; token: () => Promise<string | null> } = { base: '', token: async () => null };
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/succession/${path}`, { ...init, cache: 'no-store' });
+  const key = await server.token();
+  const res = await fetch(`${server.base}/api/succession/${path}`, { ...init, headers: { ...init?.headers, ...(key ? { Authorization: `Bearer ${key}` } : {}) }, cache: 'no-store' });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const detail = body?.detail;
@@ -11,7 +14,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
       : detail;
     throw new Error(text || `요청이 실패했어요 (${res.status})`);
   }
-  return res.json();
+  return (res.status === 204 ? null : res.json()) as Promise<T>;
 }
 const post = <T>(path: string, body: unknown) =>
   call<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -30,8 +33,13 @@ export const getMarketData = () => (market ??= call<MarketData>('market-data').c
 export const calibrate = (text: string) => post<Calibration>('calibrate', { text });
 export const getRegions = () => call<string[]>('regions');
 export const getRegion = (region: string, kind: string) => post<RegionEstimate>('region', { region, kind });
+export interface Reply {
+  status: 'answered' | 'need_info' | 'need_law' | 'need_expert' | 'cannot_compute' | 'unsupported'; label: string; text: string; polished: boolean; rows: { name: string; value: string }[]; ask: string[]; basis: string[];
+  evidence: { rule_id: string | null; law: string; article: string; effective_from: string; effective_to: string | null; checked: string; source_url: string | null; note: string; values: string }[];
+}
+export const askAdvisor = (question: string, job?: string, plan?: string) => post<Reply>('ask', { question, job_id: job ?? null, plan_id: plan ?? null });
 export const runCorporate = (x: unknown) => post<CorpResult>('corporate', x);
-export const reportUrl = (job: string) => `/api/succession/jobs/${job}/report.pdf`;
+export const reportUrl = (job: string, plan?: string) => `${server.base}/api/succession/jobs/${job}/report.pdf${plan ? `?plan=${encodeURIComponent(plan)}` : ''}`;
 
 export interface RunOptions { depth: 'quick' | 'standard'; law_mode: 'current' | 'promulgated'; tax_tolerance: number }
 
@@ -46,9 +54,9 @@ async function wait<T>(path: string, body: unknown, onStage: (s: string) => void
   const { job_id } = await post<{ job_id: string }>(path, body);
   for (;;) {
     await new Promise((r) => setTimeout(r, 1200));
-    if (signal.aborted) throw new DOMException('취소', 'AbortError');
+    if (signal.aborted) { void call(`jobs/${job_id}`, { method: 'DELETE' }).catch(() => undefined); throw new Error('계산을 멈췄어요'); }
     const j = await call<{ status: string; stage: string; error: string | null; result: T | null }>(`jobs/${job_id}`);
-    if (j.status === 'error') throw new Error(j.error ?? '계산 오류');
+    if (j.status === 'error' || j.status === 'stopped') throw new Error(j.error ?? '계산 오류');
     if (j.status === 'done' && j.result) return { job: job_id, result: j.result };
     onStage(j.stage);
   }

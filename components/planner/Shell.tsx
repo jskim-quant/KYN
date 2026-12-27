@@ -49,6 +49,7 @@ function Account() {
         {hasFamily && code && <button type="button" onClick={async () => {
           try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError(`초대 코드: ${code}`); }
         }}><span>초대 코드 복사</span><span>{copied ? '복사됨' : code}</span></button>}
+        <Link href="/dashboard/review">검토 맡은 가족</Link>
         <Link href="/dashboard/settings">설정</Link>
         <button type="button" onClick={logout}>로그아웃</button>
       </div>
@@ -97,7 +98,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {p.where === 'device' && !p.demo && path !== '/dashboard/settings' && <p className={s.caution} style={{ marginTop: 0, marginBottom: 24 }}>
               계획을 이 기기에만 저장하고 있어요. 다른 기기나 가족과 함께 보려면 <Link href="/dashboard/settings" style={{ textDecoration: 'underline' }}>설정</Link>에서 저장소를 준비하세요.</p>}
             {p.loading ? <p>가족 정보를 불러오고 있어요.</p>
-              : !p.family && path !== '/dashboard/settings' ? <NoFamily /> : children}
+              : !p.family && !['/dashboard/settings', '/dashboard/review'].includes(path) ? <NoFamily /> : children}
           </div>)}
       </main>
     </>

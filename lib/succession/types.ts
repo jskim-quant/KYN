@@ -71,7 +71,7 @@ export interface Analysis {
   recommendations: { slot: string; title: string; plan_id: string | null; verdict: string }[];
   corporate?: CorporateDesign | null; model?: ModelView; frontier?: Frontier | null;
   plans: PlanRow[]; pareto: string[]; detail: Record<string, Detail>;
-  robustness: { case: string; wealth_vs_hold: number; se: number; tax_vs_hold: number }[];
+  reference_id?: string; robustness: { case: string; wealth_vs_hold: number; se: number; tax_vs_hold: number }[];
   sequence: { order: string[]; is_current: boolean; tax_pv: number; wealth: number }[];
   filing: import('@/lib/planner/types').Filing; rules: RuleRow[]; input_warnings: string[]; limitations: string[];
 }
@@ -81,7 +81,7 @@ type Q = Record<'p1' | 'p5' | 'p25' | 'p50' | 'p75' | 'p95' | 'p99', number>;
 export type Spread = Q & { mean: number; sd: number };
 export type Series = 'wealth' | 'liquid' | 'debt' | 'tax' | 'estate' | 'corp';
 export interface PointMetrics {
-  tax: number; wealth: number; worst: number; short: number; short_hi: number; forced: number; insolvent: number; gap: number; tax_saved: number; wealth_gain: number; p_better: number; wealth_p5: number; loss_sd: number;
+  tax: number; wealth: number; worst: number; short: number; short_hi: number; forced: number; insolvent: number; gap: number; tax_saved: number; wealth_gain: number; p_better: number; kept?: number | null; balance?: number | null; deals?: number; wealth_p5: number; loss_sd: number;
   var95: number; cvar95: number; var99: number; cvar99: number; var995: number; cvar995: number; stress_loss?: number; stress_short?: number;
 }
 export interface Lever { gift: number; year: number | null; sale: number; equity: number; parent_share: number | null; lend: number; borrow: number; risky: number; payout: number }
@@ -100,6 +100,7 @@ export interface FrontierPoint {
 }
 type Picked = { id: string; tax: number; worst: number; wealth: number; tax_saved: number; wealth_gain: number; short: number; cvar99: number; se: Record<string, number>; hard: string[] } | null;
 export interface Frontier {
+  lenses?: { eps: number; names: Record<string, string>; picks: Record<string, string | null> };
   goals: Record<Goal, string>; shortfall: number; hold: PointMetrics; chosen: Record<Goal, string | null>; stops: Record<string, Record<Goal, string | null>>;
   counts: Record<'made' | 'simulated' | 'feasible' | 'review' | 'checked', number>; rejected: Record<string, number>; points: FrontierPoint[];
   compare: ({ method: string; eps: number } & Record<Goal, Picked>)[];
