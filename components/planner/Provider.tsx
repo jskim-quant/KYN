@@ -20,7 +20,7 @@ interface Planner {
   loadDemo: (which: string) => Promise<void>;
 }
 const Ctx = createContext<Planner | null>(null);
-export const usePlanner = () => { const x = useContext(Ctx); if (!x) throw new Error('PlannerProvider가 필요합니다'); return x; };
+export const usePlanner = () => { const x = useContext(Ctx); if (!x) throw new Error('PlannerProvider가 필요해요'); return x; };
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function PlannerProvider({ demo = false, children }: { demo?: boolean; children: React.ReactNode }) {

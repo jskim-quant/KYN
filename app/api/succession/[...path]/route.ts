@@ -30,17 +30,17 @@ async function whoAmI(): Promise<string | null> {
 async function forward(req: NextRequest, { params }: { params: { path: string[] } }) {
   const path = params.path.join('/');
   if (!ALLOWED.some((r) => r.test(`${req.method} ${path}`))) {
-    return NextResponse.json({ detail: '지원하지 않는 요청입니다' }, { status: 404 });
+    return NextResponse.json({ detail: '지원하지 않는 요청이에요' }, { status: 404 });
   }
   const user = await whoAmI().catch(() => null);
-  if (!user) return NextResponse.json({ detail: '로그인이 필요합니다' }, { status: 401 });
+  if (!user) return NextResponse.json({ detail: '로그인이 필요해요' }, { status: 401 });
 
   const body = req.method === 'POST' ? await req.text() : undefined;
-  if (body && body.length > MAX_BODY) return NextResponse.json({ detail: '입력이 너무 큽니다' }, { status: 413 });
+  if (body && body.length > MAX_BODY) return NextResponse.json({ detail: '입력이 너무 커요' }, { status: 413 });
   if (user === 'demo' && (path === 'analyze' || path === 'snapshot')) {
     const parsed = safeParse(body);
     if ((path === 'snapshot' ? parsed : parsed?.family)?.synthetic !== true) {
-      return NextResponse.json({ detail: '로그인하지 않으면 합성 데이터만 분석할 수 있습니다' }, { status: 401 });
+      return NextResponse.json({ detail: '로그인하지 않으면 합성 데이터만 분석할 수 있어요' }, { status: 401 });
     }
   }
 
@@ -57,7 +57,7 @@ async function forward(req: NextRequest, { params }: { params: { path: string[] 
     out.headers.set('cache-control', 'no-store');
     return out;
   } catch {
-    return NextResponse.json({ detail: '계산 서버에 연결하지 못했습니다' }, { status: 503 });
+    return NextResponse.json({ detail: '계산 서버에 연결하지 못했어요' }, { status: 503 });
   }
 }
 

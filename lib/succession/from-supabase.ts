@@ -26,10 +26,10 @@ export function fromSupabase(rows: MemberRow[], assets: AssetRow[], baseYear: nu
   const used = [self, spouse, ...parents, ...grands, ...kids, ...grandkids].filter(Boolean) as MemberRow[];
   const left = rows.filter((m) => !used.includes(m));
   if (left.length) notes.push(`가족관계를 정할 수 없어 뺀 구성원: ${left.map((m) => m.name).join(', ')}`);
-  notes.push('성별 정보가 없어 모두 여성으로 넣었습니다. 기대여명이 달라지니 직접 고쳐 주세요.');
-  if (parents.length === 2 || grands.length === 2) notes.push('부모·조부모가 두 명이면 서로 배우자로 보았습니다.');
-  if (grandkids.length && kids.length > 1) notes.push(`손자녀는 모두 ${kids[0].name}의 자녀로 넣었습니다.`);
-  notes.push('생활비와 종합소득 과세표준이 없어 0원으로 넣었습니다.');
+  notes.push('성별 정보가 없어 모두 여성으로 넣었어요. 기대여명이 달라지니 직접 고쳐 주세요.');
+  if (parents.length === 2 || grands.length === 2) notes.push('부모·조부모가 두 명이면 서로 배우자로 봤어요.');
+  if (grandkids.length && kids.length > 1) notes.push(`손자녀는 모두 ${kids[0].name}의 자녀로 넣었어요.`);
+  notes.push('생활비와 종합소득 과세표준이 없어 0원으로 넣었어요.');
 
   const ids = (xs: (MemberRow | undefined)[]) => xs.filter((x): x is MemberRow => !!x).map((x) => x.id);
   const spouseOf = new Map<string, string>();
@@ -45,14 +45,14 @@ export function fromSupabase(rows: MemberRow[], assets: AssetRow[], baseYear: nu
     net_income: Math.round((m.annual_income ?? 0) * EOK), taxable_income: 0, living_expense: 0, marriage_year: null,
   }));
   const debtors = used.filter((m) => (m.total_debt ?? 0) > 0);
-  if (debtors.length) notes.push(`담보가 없는 기타 부채는 옮기지 않았습니다: ${debtors.map((m) => m.name).join(', ')}`);
+  if (debtors.length) notes.push(`담보가 없는 기타 부채는 옮기지 않았어요: ${debtors.map((m) => m.name).join(', ')}`);
 
   const out: Asset[] = [];
   const known = new Set(members.map((m) => m.id));
   for (const a of assets) {
     const kind = KIND[a.asset_type];
     if (!kind || !a.owner_member_id || !known.has(a.owner_member_id) || !(a.current_value > 0)) {
-      notes.push(`${a.name}: ${!kind ? `지원하지 않는 자산 유형(${a.asset_type})` : '소유자나 가격이 없음'} — 분석에서 뺐습니다.`);
+      notes.push(`${a.name}: ${!kind ? `지원하지 않는 자산 유형(${a.asset_type})` : '소유자나 가격이 없음'} — 분석에서 뺐어요.`);
       continue;
     }
     const mv = Math.round(a.current_value * EOK);
@@ -61,7 +61,7 @@ export function fromSupabase(rows: MemberRow[], assets: AssetRow[], baseYear: nu
       acquisition_year: a.acquisition_date ? Number(a.acquisition_date.slice(0, 4)) : baseYear - 5,
       loan: Math.round((a.loan_amount ?? 0) * EOK), deposit: 0,
     };
-    if (!a.acquisition_cost) notes.push(`${a.name}: 취득가가 없어 현재 시가로 넣었습니다. 양도세가 0에 가깝게 나옵니다.`);
+    if (!a.acquisition_cost) notes.push(`${a.name}: 취득가가 없어 현재 시가로 넣었어요. 양도세가 0에 가깝게 나와요.`);
     const income = Math.round(mv * (a.annual_yield_pct ?? 0) / 100);
     out.push({
       id: a.id, name: a.name, kind, market_value: mv, tax_value: null, holdings: [h],
@@ -71,7 +71,7 @@ export function fromSupabase(rows: MemberRow[], assets: AssetRow[], baseYear: nu
       non_business_land: kind === 'land', no_sale: kind === 'home', no_transfer: false,
       price: { kind: 'gbm', mu: (a.expected_growth_pct ?? 2) / 100, sigma: kind === 'financial' ? 0.12 : 0.1 },
     });
-    if (kind === 'land') notes.push(`${a.name}: 비사업용 토지로 넣었습니다. 사업용이면 해제하세요.`);
+    if (kind === 'land') notes.push(`${a.name}: 비사업용 토지로 넣었어요. 사업용이면 해제하세요.`);
   }
   return {
     notes,

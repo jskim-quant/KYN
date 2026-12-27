@@ -48,7 +48,7 @@ export function FanCompare({ hold, pick, pickName }: { hold: Detail; pick: Detai
   return (
     <div className={s.chart}>
       <div className={s.legend}>
-        <span><i style={{ background: HOLD }} />현재 구조 유지</span>
+        <span><i style={{ background: HOLD }} />그대로 두면</span>
         {!same && <span><i style={{ background: PICK }} />{pickName}</span>}
         <span>선은 중앙값, 띠는 5~95% 범위</span>
       </div>
@@ -70,8 +70,8 @@ export function FanCompare({ hold, pick, pickName }: { hold: Detail; pick: Detai
       {at !== null && (
         <div className={s.tip} style={at > a.length / 2 ? { left: 56 } : { right: 12 }}>
           <b>{a[at].year}년</b><br />
-          유지 {eok(a[at].p50)} ({eok(a[at].p5)}~{eok(a[at].p95)})
-          {!same && <><br />선택 {eok(b[at].p50)} ({eok(b[at].p5)}~{eok(b[at].p95)})</>}
+          그대로 {eok(a[at].p50)} ({eok(a[at].p5)}~{eok(a[at].p95)})
+          {!same && <><br />이 방법 {eok(b[at].p50)} ({eok(b[at].p5)}~{eok(b[at].p95)})</>}
         </div>
       )}
     </div>
@@ -93,18 +93,18 @@ export function TradeOff({ plans, pareto, selected, benchmark, onPick }: {
   return (
     <div className={s.chart}>
       <div className={s.legend}>
-        <span><i style={{ background: PICK, height: 10, width: 10 }} />보고 있는 전략</span>
-        <span><i style={{ background: HOLD, height: 10, width: 10 }} />현재 구조 유지</span>
-        <span><i style={{ background: '#4B4D52', height: 10, width: 10 }} />파레토 전략</span>
-        <span><i style={{ background: '#C3C6CB', height: 10, width: 10 }} />다른 전략에 밀리는 전략</span>
+        <span><i style={{ background: PICK, height: 10, width: 10 }} />이 방법</span>
+        <span><i style={{ background: HOLD, height: 10, width: 10 }} />그대로 두면</span>
+        <span><i style={{ background: '#4B4D52', height: 10, width: 10 }} />효율이 좋은 방법</span>
+        <span><i style={{ background: '#C3C6CB', height: 10, width: 10 }} />더 나은 방법이 있음</span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="전략별 총세금과 최종 순자산. 자세한 값은 아래 표에 있습니다">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="전략별 총세금과 최종 순자산. 자세한 값은 아래 표에 있어요">
         {ticks(y0, y1).map((v) => (
           <g key={v}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="rgba(20,21,24,.1)" /><text x={L - 8} y={Y(v) + 4} textAnchor="end">{+v.toFixed(1)}억</text></g>
         ))}
         {ticks(x0, x1, W < 720 ? 3 : 6).map((v) => <text key={v} x={X(v)} y={H - 24} textAnchor="middle">{+v.toFixed(1)}억</text>)}
-        <text x={W - R} y={H - 6} textAnchor="end">기대 총세금(현재가치), 왼쪽일수록 적다</text>
-        <text x={L + 4} y={T + 2}>정산 후 순자산</text>
+        <text x={W - R} y={H - 6} textAnchor="end">예상 총세금, 왼쪽일수록 적어요</text>
+        <text x={L + 4} y={T + 2}>세금 낸 뒤 순자산</text>
         {[...plans].sort((a, b) => rank(a) - rank(b)).map((p) => {
           const r = rank(p);
           return (
@@ -118,7 +118,7 @@ export function TradeOff({ plans, pareto, selected, benchmark, onPick }: {
       </svg>
       {hover && (
         <div className={s.tip} style={{ right: 12, maxWidth: 300 }}>
-          <b>{hover.name}</b><br />세금 {eok(hover.metrics.tax_pv)} · 순자산 {eok(hover.metrics.wealth_mean)}<br />자금부족 확률 {pct(hover.metrics.p_shortfall)}
+          <b>{hover.name}</b><br />세금 {eok(hover.metrics.tax_pv)} · 순자산 {eok(hover.metrics.wealth_mean)}<br />돈이 모자랄 확률 {pct(hover.metrics.p_shortfall)}
         </div>
       )}
     </div>

@@ -50,7 +50,7 @@ export default function FamilyStep() {
   function remove(id: string) {
     const out = removeParty(f, id);
     if (typeof out === 'string') { window.alert(out); return; }
-    if (!window.confirm(`${name(id)}을(를) 지울까요? 저장하면 되돌릴 수 없습니다.`)) return;
+    if (!window.confirm(`${name(id)}을(를) 지울까요? 저장하면 되돌릴 수 없어요.`)) return;
     p.edit(out); setOpen('');
   }
   const blank = (x: Partial<Member>): Member => ({
@@ -87,14 +87,14 @@ export default function FamilyStep() {
 
   return (
     <>
-      <h1>누가 누구의 가족이고, 무엇을 가지고 있나요?</h1>
-      <p className={s.lead}>금액은 억원으로 적습니다. 여기 적은 내용으로 현황, 전략, 실행 계획을 모두 계산합니다.</p>
-      {p.notes.length > 0 && <div className={s.caution}><b>기존 자료에서 채운 값입니다. 다르면 고쳐 주세요.</b><ul className={s.list}>{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>
-        <button type="button" className={s.quiet} onClick={p.clearNotes}>확인했습니다</button></div>}
+      <h1>우리 가족과 자산을 알려 주세요</h1>
+      <p className={s.lead}>금액은 억원 단위예요. 한 번만 넣으면 세금과 전략까지 모두 계산해요.</p>
+      {p.notes.length > 0 && <div className={s.caution}><b>기존 자료에서 채운 값이에요. 다르면 고쳐 주세요.</b><ul className={s.list}>{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+        <button type="button" className={s.quiet} onClick={p.clearNotes}>확인했어요</button></div>}
 
       <section className={s.section}>
-        <div className={s.head}><h2>가족</h2>{f.members.length > 0 && <p className={s.note}>이름을 누르면 고치거나, 배우자·자녀·부모를 이어서 추가할 수 있습니다.</p>}</div>
-        {f.members.length === 0 ? <div className={s.bar}><button type="button" className={s.primary} onClick={() => add('first')}>본인부터 추가하기</button></div>
+        <div className={s.head}><h2>가족</h2>{f.members.length > 0 && <p className={s.note}>이름을 누르면 고칠 수 있어요. 배우자, 자녀, 부모도 거기서 추가해요.</p>}</div>
+        {f.members.length === 0 ? <div className={s.bar}><button type="button" className={s.primary} onClick={() => add('first')}>나부터 추가하기</button></div>
           : <GenerationMap family={f} worth={worth} selected={person?.id} onPick={toggle} />}
         {person && <PersonEditor key={person.id} m={person} f={f} set={(x) => setMember(person.id, x)} edit={p.edit} add={(k) => add(k, person)} remove={() => remove(person.id)} close={() => setOpen('')} full={f.members.length >= 12} />}
       </section>
@@ -102,7 +102,7 @@ export default function FamilyStep() {
       {f.members.length > 0 && <section className={s.section}>
         <div className={s.head}><h2>자산과 빚</h2><button type="button" className={`${s.plain} ${s.small}`} disabled={f.assets.length >= 15} onClick={addAsset}>자산 추가</button></div>
         <div style={{ marginTop: 12 }}>
-          {f.assets.length === 0 && <p className={s.note}>부동산, 예금, 주식을 하나씩 추가하세요. 구성원의 현금은 위에서 이름을 눌러 적습니다.</p>}
+          {f.assets.length === 0 && <p className={s.note}>부동산, 예금, 주식을 하나씩 추가해 주세요. 구성원의 현금은 위에서 이름을 눌러 적어요.</p>}
           {f.assets.map((a) => (
             <div key={a.id}>
               <button type="button" className={s.row} aria-expanded={open === a.id} onClick={() => toggle(a.id)}>
@@ -111,14 +111,14 @@ export default function FamilyStep() {
                 <span>{open === a.id ? '닫기' : '고치기'}</span>
               </button>
               {open === a.id && <AssetEditor a={a} parties={parties} set={(x) => p.edit({ ...f, assets: f.assets.map((q) => (q.id === a.id ? { ...q, ...x } : q)) })}
-                remove={() => { if (window.confirm(`${a.name}을(를) 지울까요? 저장하면 되돌릴 수 없습니다.`)) { p.edit({ ...f, assets: f.assets.filter((q) => q.id !== a.id) }); setOpen(''); } }} />}
+                remove={() => { if (window.confirm(`${a.name}을(를) 지울까요? 저장하면 되돌릴 수 없어요.`)) { p.edit({ ...f, assets: f.assets.filter((q) => q.id !== a.id) }); setOpen(''); } }} />}
             </div>))}
         </div>
       </section>}
 
       {f.members.length > 0 && <section className={s.section}>
         <div className={s.head}><h2>가족법인</h2><button type="button" className={`${s.plain} ${s.small}`} disabled={corps.length >= 6} onClick={addCorp}>법인 추가</button></div>
-        {corps.length === 0 && <p className={s.note}>이미 있는 법인만 적습니다. 새로 세우는 편이 나은지는 전략에서 비교합니다.</p>}
+        {corps.length === 0 && <p className={s.note}>이미 있는 법인만 적어요. 새로 세우는 편이 나은지는 전략에서 비교해요.</p>}
         <div style={{ marginTop: 12 }}>
           {corps.map((c) => (
             <div key={c.id}>
@@ -133,13 +133,13 @@ export default function FamilyStep() {
       {f.members.length > 1 && <Records f={f} edit={p.edit} parties={parties} />}
 
       <section className={s.section}>
-        <h2>{block.length ? '계산하기 전에 채울 것' : '이제 계산할 수 있습니다'}</h2>
+        <h2>{block.length ? '이것만 채우면 돼요' : '계산할 준비가 됐어요'}</h2>
         {block.length > 0 && <Issues xs={block} />}
-        {!block.length && <p className={s.note}>{check.length ? `아래 ${check.length}가지를 확인하면 결과가 더 정확해집니다.` : '빠진 값이 없습니다.'}</p>}
+        {!block.length && <p className={s.note}>{check.length ? `아래 ${check.length}가지를 확인하면 더 정확해져요.` : '빠진 값이 없어요.'}</p>}
         {check.length > 0 && <Issues xs={check} />}
         <div className={s.bar}>
-          {p.dirty && <button type="button" className={s.plain} disabled={p.saving} onClick={() => p.save()}>{p.saving ? '저장 중' : '변경 저장'}</button>}
-          {!block.length && <Link href={`${p.base}/plan`} className={s.primary}>전략 비교하기</Link>}
+          {p.dirty && <button type="button" className={s.plain} disabled={p.saving} onClick={() => p.save()}>{p.saving ? '저장 중' : '저장하기'}</button>}
+          {!block.length && <Link href={`${p.base}/plan`} className={s.primary}>줄일 방법 찾기</Link>}
         </div>
       </section>
     </>
@@ -203,7 +203,7 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
           : <Num label={a.kind === 'business' ? '연 영업이익 (억)' : '연 임대수입 (억)'} value={a.annual_rent} scale={EOK} step={0.1} minus={a.kind === 'business'} onChange={(v) => set({ annual_rent: v ?? 0 })} />}
         {estate && <Num label="연 보유세 (억)" value={a.annual_holding_tax} scale={EOK} step={0.01} optional onChange={(v) => set({ annual_holding_tax: v })} />}
       </div>
-      {a.kind === 'land' && <div style={{ marginTop: 8 }}><Check label="비사업용 토지 (양도세가 무거워집니다)" on={a.non_business_land} set={(v) => set({ non_business_land: v })} /></div>}
+      {a.kind === 'land' && <div style={{ marginTop: 8 }}><Check label="비사업용 토지 (양도세가 무거워져요)" on={a.non_business_land} set={(v) => set({ non_business_land: v })} /></div>}
       {a.holdings.map((h, j) => (
         <div key={`${h.owner_id}${j}`} className={s.group}>
           <div className={s.head}><h3>{one ? '소유자와 취득' : `소유자 ${j + 1}`}</h3>{!one && <button type="button" className={s.quiet} onClick={() => set({ holdings: a.holdings.filter((_, k) => k !== j) })}>빼기</button>}</div>
@@ -226,7 +226,7 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
       </div>
       <details className={s.more}>
         <summary>가격 가정과 비용</summary>
-        <p className={s.note}>상승률은 전망이 아니라 비교를 위한 가정입니다.</p>
+        <p className={s.note}>상승률은 전망이 아니라 비교를 위한 가정이에요.</p>
         <div className={s.grid}>
           <Num label="연 상승률 (%)" value={a.price.mu} scale={0.01} step={0.5} minus onChange={(v) => set({ price: { ...a.price, mu: v ?? 0 } })} />
           <Num label="연 변동성 (%)" value={a.price.sigma} scale={0.01} step={1} onChange={(v) => set({ price: { ...a.price, sigma: v ?? 0 } })} />
@@ -246,7 +246,7 @@ function CorpEditor({ c, f, parties, edit, remove }: { c: Corporation; f: Family
   const setLoan = (i: number, x: Partial<Family['family_loans'][number]>) => edit({ ...f, family_loans: f.family_loans.map((l, k) => (k === i ? { ...l, ...x } : l)) });
   return (
     <div className={s.editor}>
-      <p className={s.note} style={{ marginTop: 0 }}>법인이 가진 부동산과 사업은 위 &lsquo;자산과 빚&rsquo;에서 소유자를 이 법인으로 고릅니다.</p>
+      <p className={s.note} style={{ marginTop: 0 }}>법인이 가진 부동산과 사업은 위 &lsquo;자산과 빚&rsquo;에서 소유자를 이 법인으로 골라요.</p>
       <div className={s.grid}>
         <Text label="이름" value={c.name} onChange={(v) => set({ name: v })} />
         <Num label="설립연도" value={c.founded_year} onChange={(v) => set({ founded_year: v || c.founded_year })} />
@@ -302,7 +302,7 @@ function Records({ f, edit, parties }: { f: Family; edit: (f: Family) => void; p
           <button type="button" className={`${s.plain} ${s.small}`} onClick={() => edit({ ...f, prior_gifts: [...f.prior_gifts, { donor_id: ids[0], donee_id: ids[ids.length - 1], year: base - 3, amount: EOK / 2 }] })}>증여 추가</button>
           <button type="button" className={`${s.plain} ${s.small}`} onClick={() => edit({ ...f, family_loans: [...f.family_loans, { lender_id: ids[0], borrower_id: ids[ids.length - 1], principal: EOK }] })}>빌려준 돈 추가</button>
         </div></div>
-      <p className={s.note}>최근 10년 증여는 앞으로의 증여세와 상속세에 합쳐집니다. 빠뜨리면 세금이 적게 나옵니다.</p>
+      <p className={s.note}>최근 10년 증여는 앞으로의 증여세와 상속세에 합쳐져요. 빠뜨리면 세금이 적게 나와요.</p>
       {f.prior_gifts.map((g, i) => (
         <div key={`g${i}`} className={s.group}><div className={s.head}><h3>증여</h3><button type="button" className={s.quiet} onClick={() => edit({ ...f, prior_gifts: f.prior_gifts.filter((_, k) => k !== i) })}>빼기</button></div>
           <div className={s.grid}><Pick label="준 사람" value={g.donor_id} onChange={(v) => setG(i, { donor_id: v })} items={people} /><Pick label="받은 사람" value={g.donee_id} onChange={(v) => setG(i, { donee_id: v })} items={people} />

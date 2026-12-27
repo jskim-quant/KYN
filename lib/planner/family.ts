@@ -82,23 +82,23 @@ export interface Issue { level: 'block' | 'check'; text: string; at: 'people' | 
 export function issues(f: Family): Issue[] {
   const out: Issue[] = [];
   const add = (level: Issue['level'], at: Issue['at'], text: string) => out.push({ level, at, text });
-  if (!f.members.length) add('block', 'people', '가족 구성원을 추가하세요.');
-  else if (!f.members.some((m) => f.members.some((x) => x.parent_ids.includes(m.id)))) add('block', 'people', '부모와 자녀 관계가 없습니다. 물려줄 사람과 받을 사람을 이어 주세요.');
-  if (!f.assets.length && !(f.corporations ?? []).length) add('block', 'assets', '자산을 하나 이상 추가하세요.');
+  if (!f.members.length) add('block', 'people', '가족 구성원을 추가해 주세요.');
+  else if (!f.members.some((m) => f.members.some((x) => x.parent_ids.includes(m.id)))) add('block', 'people', '부모와 자녀 관계가 없어요. 물려줄 사람과 받을 사람을 이어 주세요.');
+  if (!f.assets.length && !(f.corporations ?? []).length) add('block', 'assets', '자산을 하나 이상 추가해 주세요.');
   const whole = (xs: { share: number }[]) => Math.abs(xs.reduce((s, h) => s + h.share, 0) - 1) < 1e-9;
   f.assets.forEach((a) => {
-    if (!whole(a.holdings)) add('block', 'assets', `${a.name}: 지분 합계가 100%가 아닙니다.`);
-    if (a.kind !== 'financial' && a.tax_value == null) add('check', 'assets', `${a.name}: 세법상 평가액이 없어 시장가격으로 계산합니다.`);
-    if (a.holdings.some((h) => !h.acquisition_cost) && a.kind !== 'financial') add('check', 'assets', `${a.name}: 취득가가 0원입니다. 양도세가 크게 나옵니다.`);
+    if (!whole(a.holdings)) add('block', 'assets', `${a.name}: 지분 합계가 100%가 아니에요.`);
+    if (a.kind !== 'financial' && a.tax_value == null) add('check', 'assets', `${a.name}: 세법상 평가액이 없어 시장가격으로 계산해요.`);
+    if (a.holdings.some((h) => !h.acquisition_cost) && a.kind !== 'financial') add('check', 'assets', `${a.name}: 취득가가 0원이에요. 양도세가 크게 나와요.`);
   });
   (f.corporations ?? []).forEach((c) => {
-    if (!whole(c.shareholders)) add('block', 'corps', `${c.name}: 주주 지분 합계가 100%가 아닙니다.`);
-    if (!c.past_net_income.some(Boolean)) add('check', 'corps', `${c.name}: 최근 순손익이 없어 주식 평가가 낮아질 수 있습니다.`);
+    if (!whole(c.shareholders)) add('block', 'corps', `${c.name}: 주주 지분 합계가 100%가 아니에요.`);
+    if (!c.past_net_income.some(Boolean)) add('check', 'corps', `${c.name}: 최근 순손익이 없어 주식 평가가 낮아질 수 있어요.`);
   });
   f.members.forEach((m) => {
-    if (m.net_income > 0 && !m.living_expense) add('check', 'people', `${m.name}: 생활비가 0원입니다. 현금이 실제보다 많이 쌓입니다.`);
-    if (m.net_income > 0 && !m.taxable_income) add('check', 'people', `${m.name}: 종합소득 과세표준이 0원입니다. 소득세가 적게 나옵니다.`);
-    if (m.tax_residency !== 'KR') add('check', 'people', `${m.name}: 해외 거주자입니다. 외국 세금은 계산하지 않습니다.`);
+    if (m.net_income > 0 && !m.living_expense) add('check', 'people', `${m.name}: 생활비가 0원이에요. 현금이 실제보다 많이 쌓여요.`);
+    if (m.net_income > 0 && !m.taxable_income) add('check', 'people', `${m.name}: 종합소득 과세표준이 0원이에요. 소득세가 적게 나와요.`);
+    if (m.tax_residency !== 'KR') add('check', 'people', `${m.name}: 해외 거주자예요. 외국 세금은 계산하지 않아요.`);
   });
   return out;
 }

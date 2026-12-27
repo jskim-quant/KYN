@@ -2,9 +2,10 @@
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import type { Asset } from '@/lib/succession/types';
+import type { Asset, PlanRow } from '@/lib/succession/types';
 import { eok, pct, signed } from '@/lib/succession/format';
 import { heirsFirst, netWorth } from '@/lib/planner/family';
+import { GOAL, planName, won } from '@/lib/succession/tone';
 import { reportUrl } from '@/lib/succession/api';
 import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/components/succession/Results';
 import r from '@/components/succession/succession.module.css';
@@ -13,7 +14,7 @@ import { Num } from './FamilyStep';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 
-const TABS = [['why', '세금과 전망'], ['deals', '거래와 소유권'], ['all', '모든 전략'], ['when', '넘기는 시점'], ['basis', '세법 근거와 한계']] as const;
+const TABS = [['why', '자세히'], ['deals', '거래'], ['all', '모든 방법'], ['when', '시점'], ['basis', '근거와 한계']] as const;
 
 export default function StrategyStep() {
   const p = usePlanner();
@@ -39,6 +40,8 @@ export default function StrategyStep() {
 
   const res = done?.result;
   const plan = res && (res.plans.find((x) => x.id === p.planId && x.status !== 'rejected') ?? res.plans.find((x) => x.id === res.benchmark_id)!);
+  const call = (q: PlanRow) => planName(q, res!.detail, res!.names, res!.benchmark_id);
+  const good = res ? new Set(res.recommendations.map((x) => x.plan_id).filter((id) => res.plans.some((q) => q.id === id && q.status === 'beneficial'))).size : 0;
   const isHold = !!plan && plan.id === res!.benchmark_id;
   const now = netWorth(res?.family ?? f);
   const then = plan && res ? res.detail[plan.id]?.worth_after : null;
@@ -47,8 +50,8 @@ export default function StrategyStep() {
 
   return (
     <>
-      <h1>{res ? '어떤 방법으로 넘길까요?' : '무엇을 누구에게 넘길 수 있나요?'}</h1>
-      {!res && <p className={s.lead}>안 되는 것부터 정하세요. 나머지 조합은 계산해서, 그대로 보유하는 경우보다 나은 것만 추천합니다.</p>}
+      <h1>{!res ? '누구에게 넘기고 싶으세요?' : good ? `더 나은 방법 ${good}가지를 찾았어요` : '지금은 그대로 두는 게 나아요'}</h1>
+      {!res && <p className={s.lead}>받을 사람과 팔아도 되는 자산만 정하세요. 조합은 저희가 계산하고, 그대로 두는 것보다 나을 때만 추천해요.</p>}
 
       {showRules ? <Rules /> : (
         <div className={s.sum}><span>{summary(f.assets)}, {f.assumptions.horizon}년 기준, {p.opt.law_mode === 'promulgated' ? '공포된 개정 세법 반영' : '현행 세법 유지'}</span>
@@ -56,33 +59,34 @@ export default function StrategyStep() {
             <button type="button" className={s.quiet} onClick={() => setEditing(true)}>조건 바꾸기</button></span></div>)}
 
       {showRules && <div className={s.bar}>
-        <button type="button" className={s.primary} disabled={!!p.stage} onClick={() => p.run()}>{p.stage ? `계산 중: ${p.stage}` : res ? '이 조건으로 다시 계산' : '전략 계산하기'}</button>
-        <span className={s.note} role="status">{p.stage ? '1분 안팎 걸립니다. 다른 메뉴로 옮겨도 계산은 계속됩니다.' : ''}</span>
+        <button type="button" className={s.primary} disabled={!!p.stage} onClick={() => p.run()}>{p.stage ? '계산하고 있어요' : res ? '다시 계산하기' : '줄일 방법 찾기'}</button>
+        <span className={s.note} role="status">{p.stage ? `${p.stage} 중이에요. 1분쯤 걸리고, 다른 화면을 봐도 계속 계산해요.` : ''}</span>
       </div>}
-      {done && !p.fresh && <p className={s.caution}>아래 결과는 바꾸기 전 값으로 계산했습니다. 다시 계산해야 전략을 고를 수 있습니다.</p>}
+      {done && !p.fresh && <p className={s.caution}>조건이 바뀌었어요. 다시 계산하면 전략을 고를 수 있어요.</p>}
 
       {res && plan && (<div style={p.fresh ? undefined : { opacity: 0.55 }}>
         <section className={s.section}>
-          <h2>목적에 맞는 전략</h2>
+          <h2>무엇이 가장 중요하세요?</h2>
           <div className={s.options} ref={cards}>
             {res.recommendations.filter((x) => x.plan_id).map((x) => {
               const q = res.plans.find((y) => y.id === x.plan_id)!;
               return (
                 <button key={x.slot} type="button" className={s.option} aria-pressed={q.id === plan.id} onClick={() => p.look(q.id)}>
-                  <span>{x.title}</span><b>{q.id === res.benchmark_id ? '그대로 보유' : q.name}</b>
-                  <em>{q.id === res.benchmark_id ? '보유보다 나은 후보가 없습니다' : q.status === 'beneficial' ? `세금 ${signed(q.metrics.tax_vs_hold)}, 순자산 ${signed(q.metrics.wealth_vs_hold)}` : '추천하지 않음'}</em>
+                  <span>{GOAL[x.title] ?? x.title}</span><b>{call(q)}</b>
+                  <em>{q.id === res.benchmark_id ? '더 나은 방법이 없어요' : q.status === 'beneficial' ? <>세금 <strong>{signed(q.metrics.tax_vs_hold)}</strong> 순자산 <strong>{signed(q.metrics.wealth_vs_hold)}</strong></> : '추천하지 않아요'}</em>
                 </button>);
             })}
           </div>
         </section>
 
         <section className={s.section} id="answer" style={{ scrollMarginTop: 80 }}>
-          <div className={s.head}><h2>{isHold ? '그대로 두면' : '이 전략을 실행하면'}</h2>
+          <Answer plan={plan} name={call(plan)} hold={isHold} end={res.family.assumptions.base_year + res.family.assumptions.horizon} />
+          <div className={s.head} style={{ marginTop: 32 }}><h3>{isHold ? '지금 재산' : '재산이 이렇게 옮겨 가요'}</h3>
             {then && !isHold && <div className={s.chips} role="group" aria-label="비교 시점">
               <button type="button" className={s.chip} aria-pressed={!after} onClick={() => setAfter(false)}>지금</button>
-              <button type="button" className={s.chip} aria-pressed={after} onClick={() => setAfter(true)}>거래를 마친 뒤</button></div>}</div>
+              <button type="button" className={s.chip} aria-pressed={after} onClick={() => setAfter(true)}>실행 후</button></div>}</div>
           <GenerationMap family={res.family} worth={after && then ? then : now} scale={scale} />
-          <p className={s.note}>{then ? '오늘 가격 그대로 계획한 거래만 했을 때의 순자산입니다. 상속은 넣지 않았습니다.' : '가격 조건이 붙은 전략이라 거래 뒤의 모습은 미리 정할 수 없습니다.'}</p>
+          <p className={s.note}>{then ? '오늘 가격으로 거래만 마쳤을 때예요. 상속은 넣지 않았어요.' : '가격 조건이 붙은 전략이라 실행 후 모습은 미리 알 수 없어요.'}</p>
         </section>
 
         <div className={s.tabs} role="tablist">{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
@@ -95,19 +99,30 @@ export default function StrategyStep() {
         </div>
 
         <div className={s.dock}>
-          <p><b>{isHold ? '그대로 보유' : plan.name}</b><span>{isHold ? '실행할 거래가 없습니다' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 자금부족 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
+          <p><b>{call(plan)}</b><span>{isHold ? '할 일이 없어요' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 돈이 모자랄 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
           <div className={s.chips}>
             <button type="button" className={s.primary} disabled={isHold || !p.fresh || plan.status !== 'beneficial'} onClick={async () => {
               const old = p.selection;
-              if (old && old.plan.id !== plan.id && Object.values(old.progress).some((x) => x.done) && !window.confirm('지금 실행 중인 계획의 완료 표시가 사라집니다. 새 계획으로 바꿀까요?')) return;
+              if (old && old.plan.id !== plan.id && Object.values(old.progress).some((x) => x.done) && !window.confirm('지금 계획의 완료 표시가 사라져요. 새 계획으로 바꿀까요?')) return;
               await p.choose(plan); router.push(`${p.base}/execute`); window.scrollTo({ top: 0 });
-            }}>실행 계획 만들기</button></div>
+            }}>이 방법으로 하기</button></div>
         </div>
       </div>)}
 
       {!res && <section className={s.section}><details className={s.more}><summary>가족법인에 투자할 때와 개인으로 투자할 때를 따로 비교하기</summary><div className={r.root} style={{ padding: 0, maxWidth: 'none' }}><Corporate /></div></details></section>}
     </>
   );
+}
+function Answer({ plan, name, hold, end }: { plan: PlanRow; name: string; hold: boolean; end: number }) {
+  const m = plan.metrics;
+  const w = `${end}년 가족 순자산은 그대로 둘 때보다 평균 ${won(Math.abs(m.wealth_vs_hold))} ${m.wealth_vs_hold < 0 ? '적어요' : '많아요'}.`;
+  return (
+    <div className={s.answer}>
+      <p>{name}</p>
+      {hold ? <><b>세금 {won(m.tax_pv)}</b><span>아무것도 하지 않고 상속까지 갈 때 예상 금액이에요.</span></>
+        : plan.status === 'beneficial' ? <><b data-good>세금 평균 {won(-m.tax_vs_hold)} 줄어요</b><span>{w} 여러 상황을 계산한 예상치라 실제와 다를 수 있어요.</span></>
+          : <><b>추천하지 않아요</b><span>{m.wealth_vs_hold < 0 ? w : '그대로 두는 것보다 뚜렷하게 낫지 않아요.'}</span></>}
+    </div>);
 }
 function summary(assets: Asset[]) {
   const fixed = assets.filter((a) => a.no_transfer).length;
@@ -125,7 +140,7 @@ function Rules() {
   const people = f.members.map((m) => m.id);
   const mine = f.assets.filter((a) => a.kind !== 'business' && a.holdings.some((h) => people.includes(h.owner_id)));
   return (
-    <section style={{ marginTop: 32 }}>
+    <section className={s.section}>
       {mine.map((a) => {
         const who = heirsFirst(a, f);
         const on = (id: string) => !Array.isArray(a.recipients) || a.recipients.includes(id);
@@ -137,7 +152,7 @@ function Rules() {
           <div key={a.id} className={s.rule}>
             <div><b>{a.name}</b><p className={s.note} style={{ margin: 0 }}>{eok(a.market_value)}, {a.holdings.map((h) => [...f.members, ...(f.corporations ?? [])].find((m) => m.id === h.owner_id)?.name).join(', ')}</p></div>
             <div className={s.chips} role="group" aria-label={`${a.name} 받을 사람`}>
-              {a.no_transfer ? <span className={s.note} style={{ margin: 0 }}>이 자산은 그대로 두고 계산합니다.</span>
+              {a.no_transfer ? <span className={s.note} style={{ margin: 0 }}>이 자산은 그대로 둘게요.</span>
                 : who.map((m) => <button key={m.id} type="button" className={s.chip} aria-pressed={on(m.id)} onClick={() => flip(m.id)}>{m.name}</button>)}
             </div>
             <div className={s.chips}>
@@ -146,7 +161,7 @@ function Rules() {
             </div>
           </div>);
       })}
-      <p className={s.note} style={{ borderTop: '1px solid var(--line)', paddingTop: 12, marginTop: 0 }}>진하게 표시된 사람만 생전에 그 자산을 받을 수 있습니다. 상속 때 나누는 비율에는 적용되지 않습니다.</p>
+      <p className={s.note} style={{ borderTop: '1px solid var(--line)', paddingTop: 12, marginTop: 0 }}>색이 있는 사람만 생전에 받을 수 있어요. 상속 때 나누는 비율에는 적용되지 않아요.</p>
       <div className={s.bar}>
         <label className={s.field}>몇 년 뒤까지 볼까요
           <select value={f.assumptions.horizon} onChange={(e) => ass({ horizon: Number(e.target.value) })}>{[5, 10, 20, 30].map((y) => <option key={y} value={y}>{y}년</option>)}</select></label>

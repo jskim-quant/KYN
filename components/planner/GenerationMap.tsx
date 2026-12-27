@@ -16,7 +16,7 @@ export default function GenerationMap({ family, worth, scale, selected, onPick }
     <div className={s.map}>
       {rows.map((r, i) => (
         <div key={i} className={s.gen}>
-          <div className={s.genName}><b>{i + 1}세대</b><span>{eok(sums[i])}, {Math.round((sums[i] / all) * 100)}%</span></div>
+          <div className={s.genName}><b>{i + 1}세대</b><span>{eok(sums[i])}, 전체의 {Math.round((sums[i] / all) * 100)}%</span></div>
           <div className={s.lane}>
             {r.map((m) => {
               const v = Math.max(0, worth[m.id] ?? 0);

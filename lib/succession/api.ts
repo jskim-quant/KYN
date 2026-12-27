@@ -9,7 +9,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const text = Array.isArray(detail)
       ? detail.map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join(' > ')}: ${d.msg}`).join('\n')
       : detail;
-    throw new Error(text || `요청이 실패했습니다 (${res.status})`);
+    throw new Error(text || `요청이 실패했어요 (${res.status})`);
   }
   return res.json();
 }

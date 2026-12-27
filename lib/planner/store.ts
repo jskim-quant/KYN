@@ -43,7 +43,7 @@ export function reconcile(saved: Family, rows: MemberRow[], assets: AssetRow[], 
     return next;
   });
   const known = members.map((m) => m.id);
-  seed.family.members.filter((m) => !known.includes(m.id)).forEach((m) => { members.push(m); notes.push(`새로 등록된 구성원을 불러왔습니다: ${m.name}`); });
+  seed.family.members.filter((m) => !known.includes(m.id)).forEach((m) => { members.push(m); notes.push(`새로 등록된 구성원을 불러왔어요: ${m.name}`); });
   const ids = members.map((m) => m.id);
   members.forEach((m) => { if (m.spouse_id && !ids.includes(m.spouse_id)) m.spouse_id = null; m.parent_ids = m.parent_ids.filter((p) => ids.includes(p)); });
 
@@ -55,7 +55,7 @@ export function reconcile(saved: Family, rows: MemberRow[], assets: AssetRow[], 
     if (row.name !== mine.name) next.name = row.name;
     if (!near(row.current_value, mine.current_value) && row.current_value > 0) {
       next.market_value = Math.round(row.current_value * EOK);
-      if (a.tax_value) notes.push(`${a.name}: 시장가격이 바뀌었습니다. 세법상 평가액도 확인하세요.`);
+      if (a.tax_value) notes.push(`${a.name}: 시장가격이 바뀌었어요. 세법상 평가액도 확인해 주세요.`);
     }
     if (!near(row.expected_growth_pct, mine.expected_growth_pct)) next.price.mu = (row.expected_growth_pct ?? 0) / 100;
     if (a.holdings.length === 1 && !near(row.loan_amount, mine.loan_amount)) next.holdings = [{ ...a.holdings[0], loan: Math.round((row.loan_amount ?? 0) * EOK) }];
@@ -63,7 +63,7 @@ export function reconcile(saved: Family, rows: MemberRow[], assets: AssetRow[], 
   });
   const have = list.map((a) => a.id);
   seed.family.assets.filter((a) => !have.includes(a.id) && a.holdings.every((h) => ids.includes(h.owner_id)))
-    .forEach((a) => { list.push(a); notes.push(`새로 등록된 자산을 불러왔습니다: ${a.name}`); });
+    .forEach((a) => { list.push(a); notes.push(`새로 등록된 자산을 불러왔어요: ${a.name}`); });
   return { family: { ...saved, members, assets: list }, notes };
 }
 
@@ -88,8 +88,8 @@ export async function loadPlanner(db: SupabaseClient): Promise<Loaded | null> {
     db.from('transfer_plans').select('asset_id, to_member_id, notes').eq('family_id', fid),
     db.from('planner_state').select('family, selection').eq('family_id', fid).maybeSingle(),
   ]);
-  if (rows.error || assets.error) throw new Error('저장된 가족·자산을 불러오지 못했습니다. 잠시 후 새로고침하세요.');
-  if (state.error && !noTable(state.error)) throw new Error('저장된 계획을 불러오지 못했습니다. 잠시 후 새로고침하세요.');
+  if (rows.error || assets.error) throw new Error('저장된 가족·자산을 불러오지 못했어요. 잠시 후 새로고침해 주세요.');
+  if (state.error && !noTable(state.error)) throw new Error('저장된 계획을 불러오지 못했어요. 잠시 후 새로고침해 주세요.');
   const where = state.error ? 'device' as const : 'account' as const;
   const saved = (state.data as Saved | null) ?? device(fid);
   const name = fam.data?.name ?? '우리 가족';
@@ -112,8 +112,8 @@ export async function loadPlanner(db: SupabaseClient): Promise<Loaded | null> {
 export async function saveState(db: SupabaseClient, fid: string, x: Saved): Promise<'account' | 'device'> {
   const { error } = await db.from('planner_state').upsert({ family_id: fid, family: x.family, selection: x.selection, updated_at: new Date().toISOString() });
   if (!error) { try { localStorage.removeItem(deviceKey(fid)); } catch { /* 저장소를 못 쓰는 브라우저 */ } return 'account'; }
-  if (!noTable(error)) throw new Error('저장하지 못했습니다. 연결을 확인하고 다시 저장하세요.');
-  try { localStorage.setItem(deviceKey(fid), JSON.stringify(x)); } catch { throw new Error('이 브라우저에 저장할 수 없습니다.'); }
+  if (!noTable(error)) throw new Error('저장하지 못했어요. 연결을 확인하고 다시 저장해 주세요.');
+  try { localStorage.setItem(deviceKey(fid), JSON.stringify(x)); } catch { throw new Error('이 브라우저에 저장할 수 없어요.'); }
   return 'device';
 }
 
@@ -123,7 +123,7 @@ export async function saveTables(db: SupabaseClient, fid: string, f: Family, bef
   const root = f.members.find((m) => before.members[0] && m.id === before.members[0].id) ?? f.members[0];
   const [{ data: rows, error: e1 }, { data: arows, error: e2 }] = await Promise.all([
     db.from('family_members').select('id, relation').eq('family_id', fid), db.from('assets').select('id, asset_type').eq('family_id', fid)]);
-  if (e1 || e2) throw new Error('저장하지 못했습니다. 연결을 확인하고 다시 저장하세요.');
+  if (e1 || e2) throw new Error('저장하지 못했어요. 연결을 확인하고 다시 저장해 주세요.');
   const self = f.members.find((m) => (rows ?? []).some((r) => r.id === m.id && r.relation === '본인')) ?? root;
   const lv = levels(f.members);
   const jobs: PromiseLike<{ error: unknown }>[] = [];
@@ -132,7 +132,7 @@ export async function saveTables(db: SupabaseClient, fid: string, f: Family, bef
     const { error } = (rows ?? []).some((r) => r.id === m.id)
       ? await db.from('family_members').update({ ...row, updated_at: new Date().toISOString() }).eq('id', m.id)
       : await db.from('family_members').insert({ id: m.id, family_id: fid, ...row, relation: self ? relationTo(self, m, f.members) : '기타', generation: self ? lv[m.id] - lv[self.id] : 0 });
-    if (error) throw new Error(`${m.name} 정보를 저장하지 못했습니다.`);
+    if (error) throw new Error(`${m.name} 정보를 저장하지 못했어요.`);
   }
   for (const a of f.assets) {
     const old = (arows ?? []).find((r) => r.id === a.id);
@@ -145,6 +145,6 @@ export async function saveTables(db: SupabaseClient, fid: string, f: Family, bef
   const goneA = before.assets.filter((a) => !f.assets.some((x) => x.id === a.id)).map((a) => a.id);
   const goneM = before.members.filter((m) => !f.members.some((x) => x.id === m.id)).map((m) => m.id);
   if (goneA.length) jobs.push(db.from('assets').delete().in('id', goneA));
-  if ((await Promise.all(jobs)).some((r) => r.error)) throw new Error('자산 일부를 저장하지 못했습니다. 다시 저장하세요.');
-  if (goneM.length && (await db.from('family_members').delete().in('id', goneM)).error) throw new Error('구성원을 지우지 못했습니다. 다시 저장하세요.');
+  if ((await Promise.all(jobs)).some((r) => r.error)) throw new Error('자산 일부를 저장하지 못했어요. 다시 저장해 주세요.');
+  if (goneM.length && (await db.from('family_members').delete().in('id', goneM)).error) throw new Error('구성원을 지우지 못했어요. 다시 저장해 주세요.');
 }

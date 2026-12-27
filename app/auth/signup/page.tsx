@@ -17,9 +17,9 @@ export default function SignupPage() {
 
   async function handleSignup(e: React.FormEvent) {
     e.preventDefault();
-    if (!name || !email || !password) { setError('모든 항목을 입력하세요.'); return; }
-    if (password.length < 6) { setError('비밀번호는 6자 이상이어야 합니다.'); return; }
-    if (mode === 'join' && !inviteCode) { setError('초대 코드를 입력하세요.'); return; }
+    if (!name || !email || !password) { setError('모든 항목을 입력해 주세요.'); return; }
+    if (password.length < 6) { setError('비밀번호는 6자 이상이어야 해요.'); return; }
+    if (mode === 'join' && !inviteCode) { setError('초대 코드를 입력해 주세요.'); return; }
 
     setLoading(true); setError('');
     try {
@@ -43,7 +43,7 @@ export default function SignupPage() {
 
       router.push('/dashboard');
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : '오류가 발생했습니다.');
+      setError(err instanceof Error ? err.message : '오류가 발생했어요.');
     } finally {
       setLoading(false);
     }
