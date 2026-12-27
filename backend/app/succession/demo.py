@@ -44,3 +44,45 @@ def demo_family(growth: str = "base", building_loan: int = 5 * EOK) -> Family:
              "price": {"kind": "gbm", "mu": max(g - .01, .02), "sigma": .09, "mu_se": .008}},
         ],
     })
+
+
+def demo_corporate_family() -> Family:
+    """법인 두 개를 가진 합성 가족. 제조회사와 부동산 임대회사의 증자·합병·지주회사 전환을 시험한다."""
+    return Family.model_validate({
+        "name": "합성 기업가 가족 (데모)", "synthetic": True,
+        "members": [
+            {"id": "F", "name": "부", "birth_year": 1956, "sex": "M", "spouse_id": "M", "cash": 8 * EOK,
+             "net_income": 60_000_000, "taxable_income": 60_000_000, "living_expense": 48_000_000},
+            {"id": "M", "name": "모", "birth_year": 1959, "sex": "F", "spouse_id": "F", "cash": 3 * EOK,
+             "net_income": 24_000_000, "taxable_income": 18_000_000, "living_expense": 24_000_000},
+            {"id": "K1", "name": "자녀1", "birth_year": 1986, "sex": "M", "parent_ids": ["F", "M"], "cash": 3 * EOK,
+             "net_income": 70_000_000, "taxable_income": 65_000_000, "living_expense": 45_000_000},
+            {"id": "K2", "name": "자녀2", "birth_year": 1989, "sex": "F", "parent_ids": ["F", "M"], "cash": 2 * EOK,
+             "net_income": 55_000_000, "taxable_income": 48_000_000, "living_expense": 40_000_000},
+        ],
+        "corporations": [
+            {"id": "OP", "name": "합성정밀", "founded_year": 2004, "cash": 6 * EOK, "paid_in": 100_000_000,
+             "past_net_income": [int(3.2 * EOK), 3 * EOK, int(2.8 * EOK)], "small_family": False,
+             "shareholders": [{"owner_id": "F", "share": .8, "acquisition_cost": 80_000_000, "acquisition_year": 2004},
+                              {"owner_id": "K1", "share": .2, "acquisition_cost": 20_000_000, "acquisition_year": 2004}]},
+            {"id": "RE", "name": "합성빌딩", "founded_year": 2012, "cash": 2 * EOK, "paid_in": 100_000_000,
+             "past_net_income": [60_000_000, 58_000_000, 55_000_000],
+             "shareholders": [{"owner_id": "F", "share": .5, "acquisition_cost": 50_000_000, "acquisition_year": 2012},
+                              {"owner_id": "K1", "share": .25, "acquisition_cost": 25_000_000, "acquisition_year": 2012},
+                              {"owner_id": "K2", "share": .25, "acquisition_cost": 25_000_000, "acquisition_year": 2012}]},
+        ],
+        "assets": [
+            {"id": "BIZ", "name": "정밀부품 사업", "kind": "business", "market_value": 35 * EOK, "tax_value": 22 * EOK,
+             "annual_rent": 4 * EOK, "holdings": [{"owner_id": "OP", "share": 1, "acquisition_cost": 22 * EOK, "acquisition_year": 2004}],
+             "price": {"kind": "gbm", "mu": .02, "sigma": .20, "mu_se": .01}},
+            {"id": "BLD", "name": "임대빌딩", "kind": "commercial", "market_value": 40 * EOK, "tax_value": 40 * EOK,
+             "annual_rent": 180_000_000, "annual_expense": 20_000_000, "annual_holding_tax": 15_000_000, "loan_rate": .045,
+             "holdings": [{"owner_id": "RE", "share": 1, "acquisition_cost": 22 * EOK, "acquisition_year": 2012,
+                           "loan": 12 * EOK, "deposit": 2 * EOK}],
+             "price": {"kind": "gbm", "mu": .035, "sigma": .09, "mu_se": .008}},
+            {"id": "SHOP", "name": "상가점포", "kind": "commercial", "market_value": 12 * EOK, "tax_value": 12 * EOK,
+             "annual_rent": 48_000_000, "annual_expense": 6_000_000, "annual_holding_tax": 3_500_000,
+             "holdings": [{"owner_id": "F", "share": 1, "acquisition_cost": 5 * EOK, "acquisition_year": 2008}],
+             "price": {"kind": "gbm", "mu": .03, "sigma": .09, "mu_se": .008}},
+        ],
+    })

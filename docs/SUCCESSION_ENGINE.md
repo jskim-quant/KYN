@@ -26,13 +26,14 @@ npm install && npm run dev      # http://localhost:3000/demo (로그인 없이 �
 | `rules/kr.yaml`, `rulebook.py` | 시행일별 규칙. 현행법 유지 / 공포된 개정 / 가상 개정 세 모드 |
 | `tax.py` | 결정론적 세액 함수. 누적세액은 구간과 세율에서 계산 |
 | `simulate.py` | 경로별 소유권·부채·현금·세금. 거래마다 연결 순자산 항등식 검사 |
+| `capital.py` | 증자, 현물출자, 감자, 합병 |
 | `stochastic.py`, `mortality.py` | 가격·금리·사망 시점 |
 | `substance.py` | 보호 자산, 순환 거래, 재원 부족, 상환 불능, 지급불능을 후보에서 제외 |
 | `optimize.py` | 템플릿 + beam search, 재원 조달 자동 결합, 2단계 선택, 파레토, 민감도, 거래 순서 |
 | `stopping.py` | 단일 자산 최적 이전 시점 |
 | `corporate.py` | 법인 자금구조 비교 |
 | `service.py`, `report.py`, `app/api/v3.py` | 결과 조립, PDF, HTTP |
-| `law_connector.py` | 공식 법령 스냅숏과 차이 목록. 규칙 파일은 바꾸지 않는다 |
+| `law_connector.py` | 법령 API 수집, 조문 비교, 영향받는 규칙 표시. 규칙 파일은 바꾸지 않는다 |
 
 ## 수식
 
@@ -53,8 +54,30 @@ npm install && npm run dev      # http://localhost:3000/demo (로그인 없이 �
 
 기대성과는 실제확률측도 P에서 평가한다. 토지와 비상장 법인에 유일한 위험중립측도가 있다고 보지 않으므로 Q는 거래 가능 자산의 검증에만 쓴다.
 
+## 법인 자본거래
+
+법인의 전체 주식을 1단위로 둔다. 증자 전 평가액 V, 발행가 p, 주주 e의 지분 u_e, 새 주식 n_e, M = Σ n_e일 때
+
+    A = (V + pM) / (1 + M)                     증자 후 1주 가액 (상증세법 시행령 제29조)
+    g_e = (A - p)(n_e - u_e M)                 균등배정분을 넘긴 주식의 이익
+
+`g_e = (u_e + n_e)A - u_e V - n_e p`이고 `Σ g_e = 0`이다. 즉 법정 산식이 실제로 옮겨간 가치와 같고, 지분대로 받으면(`n_e = u_e M`) 발행가와 관계없이 0이다. p > V이면 부호가 뒤집혀 고가발행이 된다.
+
+    합병 후 1주 가액  P = (V_A + V_B) / (1 + x),   공정비율 x* = V_B / V_A  →  P = V_A
+    감자 이익          (V - c) × 총감자수 × 감자 후 지분율 × 상대방 감자 비중
+
+`Plan.actions`에서 법인 거래를 쓰는 법은 `model.Action`의 설명을 본다.
+
+## 법령 API 연결
+
+1. [open.law.go.kr](https://open.law.go.kr)에서 OPEN API를 신청하고, 마이페이지에 실행할 컴퓨터의 공인 IP를 등록한다. IP가 바뀌는 환경(GitHub Actions 등)에서는 인증에 실패한다.
+2. `backend/.env`에 `LAW_GO_KR_OC=인증값`을 적는다. 이 파일은 git에 올라가지 않는다.
+3. `cd backend && python -m app.succession.law_connector check`로 연결을 확인하고 `update`로 수집한다.
+
+`update`는 현행과 시행 예정 조문을 저장하고, 바뀐 조문을 근거로 쓰는 규칙을 알려 준다. 규칙 값은 사람이 바꾼다.
+
 ## 세법 규칙을 바꿀 때
 
 1. 기존 항목의 `effective_to`를 닫고 `rule_version`을 올린 새 항목을 추가한다. 덮어쓰지 않는다.
-2. 원문을 대조했으면 `source_url`에 law.go.kr 주소, `reviewer`에 검토자를 적고 `official_verified`로 바꾼다. 둘 중 하나라도 없으면 테스트가 실패한다.
+2. 원문과 숫자만 맞춰 봤으면 `text_checked`로 둔다. 전문가가 검토했으면 `source_url`에 law.go.kr 주소, `reviewer`에 검토자를 적고 `official_verified`로 바꾼다. 둘 중 하나라도 없으면 테스트가 실패한다.
 3. 경계일 앞뒤 테스트를 추가한다.

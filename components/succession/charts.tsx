@@ -132,7 +132,7 @@ export interface GraphEdge { from: string; to: string; label: string; order: num
 export function TransactionGraph({ nodes, edges, names }: { nodes: GraphNode[]; edges: GraphEdge[]; names: Record<string, string> }) {
   const used = new Set(edges.flatMap((e) => [e.from, e.to]));
   const all = [...nodes];
-  if (used.has('FC')) all.push({ id: 'FC', name: '가족법인', level: -1 });
+  used.forEach((id) => { if (id !== 'OUT' && !nodes.some((n) => n.id === id)) all.push({ id, name: names[id] ?? id, level: -1 }); });
   if (used.has('OUT')) all.push({ id: 'OUT', name: '외부', level: -2 });
   const rows = Array.from(new Set(all.map((n) => n.level))).sort((a, b) => b - a);
   const W = useWidth(), RH = 104, BW = W < 720 ? 84 : 124, BH = 38, H = rows.length * RH;

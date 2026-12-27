@@ -89,7 +89,7 @@ def is_unfair_price(market: Array, price: Array, p: dict) -> Array:
     return (gap > 0) & ((gap >= r["amount"]) | (gap >= np.asarray(market, float) * r["ratio"]))
 
 
-def share_tax_value(nav: Array, earnings: Array, re_ratio: Array, age: Array, p: dict) -> Array:
+def share_tax_value(nav: Array, earnings: Array, re_ratio: Array, age: Array, p: dict, stock_ratio: Array = 0.0) -> Array:
     """비상장주식 보충적 평가 (지분 100% 기준). earnings = 최근 3년 가중평균 순손익."""
     v = p["unlisted_share_valuation"]
     nav = np.maximum(nav, 0.0)
@@ -98,7 +98,28 @@ def share_tax_value(nav: Array, earnings: Array, re_ratio: Array, age: Array, p:
     normal = (we * earn + wa * nav) / (we + wa)
     heavy = (wa * earn + we * nav) / (we + wa)
     mixed = np.maximum(np.where(re_ratio >= v["re_heavy_ratio"], heavy, normal), v["nav_floor"] * nav)
-    return np.where((re_ratio >= v["nav_only_ratio"]) | (age < v["nav_only_age"]), nav, mixed)
+    heavy_assets = (re_ratio >= v["nav_only_ratio"]) | (np.asarray(stock_ratio) >= v["nav_only_ratio"])
+    if v.get("nav_only_if_lower"):
+        mixed = np.where(heavy_assets, np.maximum(mixed, nav), mixed)
+        return np.where(age < v["nav_only_age"], nav, mixed)
+    return np.where(heavy_assets | (age < v["nav_only_age"]), nav, mixed)
+
+
+def share_transfer_tax(gain: Array, held_years: Array, p: dict, sme: bool = True) -> Array:
+    """대주주가 가족에게 비상장주식을 넘길 때의 양도소득세 + 지방소득세."""
+    r = p["share_transfer"]
+    base = np.maximum(np.asarray(gain, float) - p["capital_gains"]["basic_deduction"], 0.0)
+    t = progressive(base, r["lower"], r["rate"])
+    if not sme:
+        t = np.where(np.asarray(held_years) < 1, base * r["short_non_sme"], t)
+    return t * (1 + p["income_brackets"]["local_rate"])
+
+
+def dividend_exclusion(share: Array, p: dict) -> Array:
+    """내국법인이 받은 배당의 익금불산입률."""
+    r = p["intercorporate_dividend"]
+    i = np.searchsorted(np.array(r["min_share"]), np.asarray(share, float) + 1e-9, side="right") - 1
+    return np.array(r["exclusion"])[np.maximum(i, 0)]
 
 
 def inheritance_tax(*, net_estate: Array, prior_all: Array, prior_heirs: Array, prior_base: Array,

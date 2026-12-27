@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from .model import Action, AssetKind, Family, Plan
+from .model import Action, AssetKind, Family, Plan, equity
 from .simulate import CORP, Result
 
 MIN_EXECUTION = 0.5
@@ -27,27 +27,42 @@ class Finding:
         return asdict(self)
 
 
-def check_action(fam: Family, act: Action) -> list[Finding]:
+CAPITAL = {"capital_increase", "contribute", "capital_reduction", "merge"}
+
+
+def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CORP})) -> list[Finding]:
+    """corps는 이 거래 시점까지 존재할 수 있는 법인 id다."""
     out: list[Finding] = []
+    corps = corps | {c.id for c in fam.corporations}
     assets, members = {a.id: a for a in fam.assets}, {m.id: m for m in fam.members}
     add = lambda *a: out.append(Finding(*a))
-    known = set(members) | {CORP}
-    if act.source not in known or (act.target and act.target not in known):
+    known = set(members) | corps
+    if act.source not in known or (act.target and act.target not in known) or set(act.shares) - known:
         return [Finding("reject", "UNKNOWN_PARTY", "등록되지 않은 거래 당사자다")]
-    if act.source == act.target:
+    if act.source == act.target and act.kind != "capital_reduction":
         return [Finding("reject", "SELF_DEAL", "자기 자신과의 거래다")]
-    needs_target = act.kind in {"gift_asset", "gift_cash", "related_sale", "exchange", "family_loan"}
+    needs_target = act.kind in {"gift_asset", "gift_cash", "related_sale", "exchange", "family_loan"} | CAPITAL
     if needs_target and not act.target:
         return [Finding("reject", "NO_TARGET", "거래 상대방이 없다")]
-    if act.kind in {"gift_asset", "gift_cash"} and CORP in (act.source, act.target):
+    if act.kind in CAPITAL:
+        if act.target not in corps or (act.kind == "merge" and act.source not in corps):
+            return [Finding("reject", "NOT_A_CORP", "증자·감자·합병은 법인에만 할 수 있다")]
+        out += _check_capital(act)
+    if act.kind in {"family_loan", "borrow"} and act.source in corps:
+        return [Finding("reject", "CORP_LENDING", "법인이 가족이나 다른 법인에 빌려주는 거래(가지급금)는 인정이자 과세를 계산하지 않아 지원하지 않는다", "법인세법 제52조, 제28조")]
+    if act.kind in {"gift_asset", "gift_cash"} and corps & {act.source, act.target}:
         return [Finding("reject", "CORP_GIFT", "법인과의 증여는 지원하지 않는다", "법인세법 자산수증이익")]
     for aid in filter(None, (act.asset_id, act.other_asset_id)):
         a = assets.get(aid)
         if a is None:
-            if aid in {"FC_EQ"} and act.kind == "gift_asset":
+            if aid in {equity(c) for c in corps} and act.kind in {"gift_asset", "related_sale", "contribute"}:
+                if act.kind == "related_sale":
+                    add("info", "SHARE_SALE", "비상장주식 양도다. 양도소득세 20~25%와 증권거래세 0.35%를 계산했다", "소득세법 제104조")
                 continue
             return [Finding("reject", "UNKNOWN_ASSET", f"자산 {aid}를 찾을 수 없다")]
         year = fam.assumptions.base_year + act.year
+        if a.kind == AssetKind.BUSINESS:
+            add("reject", "BUSINESS", f"{a.name}: 사업만 떼어 옮기는 거래(사업양수도·분할)는 지원하지 않는다. 주식이나 합병으로 옮긴다")
         if a.no_transfer:
             add("reject", "PROTECTED_TRANSFER", f"{a.name}: 사용자가 이전을 금지했다")
         if a.no_sale and act.kind in {"sell", "related_sale", "exchange"}:
@@ -61,7 +76,7 @@ def check_action(fam: Family, act: Action) -> list[Finding]:
             add("expert_review", "LOW_PRICE", "시가보다 5% 이상 낮은 특수관계인 거래: 양도가액이 시가로 재계산된다", "소득세법 제101조")
         if act.price_ratio > 1.05:
             add("reject", "HIGH_PRICE", "고가 양수는 양도자 증여이익 계산이 구현되지 않았다", "상증세법 제35조")
-        if act.target == CORP and act.price_ratio != 1:
+        if act.target in corps and act.price_ratio != 1:
             add("reject", "CORP_PRICE", "법인에 대한 시가 외 거래는 법인세·주주 증여의제 이중 쟁점이 있다", "상증세법 제45조의5")
         if act.vendor_loan:
             add("expert_review", "VENDOR_LOAN", "매매대금을 대여로 처리하면 실제 상환 기록이 없을 때 증여로 재구성될 수 있다", "상증세법 제44조, 제45조")
@@ -79,6 +94,10 @@ def check_action(fam: Family, act: Action) -> list[Finding]:
     if act.assume_debt:
         add("info", "DEBT_PROOF", "수증자가 채무를 실제로 인수하고 상환해야 부담부증여로 인정된다", "상증세법 제47조")
     if act.kind == "found_corp":
+        if act.target and (act.target in members or act.target in assets or act.target in {c.id for c in fam.corporations}):
+            add("reject", "DUPLICATE_ID", "이미 쓰는 id로 법인을 세울 수 없다")
+        if not act.shares or min(act.shares.values()) <= 0:
+            add("reject", "NO_SHAREHOLDER", "출자자와 납입금이 필요하다")
         add("expert_review", "CORP", "주주 자금출처, 과점주주 간주취득세, 대도시 중과, 가업 실질을 확인해야 한다")
     t = members.get(act.target or "")
     if t and act.kind.startswith("gift") and t.tax_residency != "KR":
@@ -89,8 +108,48 @@ def check_action(fam: Family, act: Action) -> list[Finding]:
     return out
 
 
+def _check_capital(act: Action) -> list[Finding]:
+    out = []
+    add = lambda *a: out.append(Finding(*a))
+    if act.kind == "capital_increase":
+        if not act.shares or min(act.shares.values()) <= 0:
+            add("reject", "NO_SHAREHOLDER", "청약자와 납입금이 필요하다")
+        add("info", "RIGHTS_ISSUE", "주주총회·이사회 결의, 신주인수권 배제 사유, 납입 자금출처 기록이 필요하다", "상법 제418조")
+    if act.kind in {"capital_increase", "contribute"} and act.price_ratio != 1:
+        add("expert_review", "UNEQUAL_ISSUE", "평가액과 다른 발행가다. 균등배정분을 넘긴 주식의 이익은 금액 기준 없이 증여로 과세된다", "상증세법 제39조")
+    if act.kind == "contribute":
+        add("expert_review", "CONTRIBUTION", "현물출자는 검사인·감정인 조사가 필요하고 출자자에게 양도세가 바로 생긴다. 지주회사 과세이연(조특법 제38조의2)은 적용하지 않았다", "상법 제422조")
+    if act.kind == "capital_reduction":
+        if act.price_ratio > 1:
+            add("reject", "HIGH_REDUCTION", "평가액보다 비싸게 소각하는 감자는 의제배당과 증여의 구분이 필요해 지원하지 않는다", "상증세법 제39조의2")
+        elif act.price_ratio < 1 and act.source != act.target:
+            add("expert_review", "UNEQUAL_REDUCTION", "일부 주주의 주식만 싸게 소각하면 남은 주주에게 증여로 과세된다. 2027년부터 자기주식 취득에도 같은 규정이 적용된다", "상증세법 제39조의2")
+        add("info", "CREDITOR", "주주총회 특별결의와 채권자 보호절차(1개월 이상)가 필요하다", "상법 제438조, 제439조")
+    if act.kind == "merge":
+        if act.price_ratio != 1:
+            add("expert_review", "UNFAIR_MERGER", "공정한 비율이 아닌 합병이다. 이익을 본 대주주에게 증여세가, 법인에 부당행위계산 부인이 문제된다", "상증세법 제38조, 법인세법 제52조")
+        add("expert_review", "MERGER", ("적격합병을 가정했다. 1년 이상 사업 계속, 합병대가 80% 이상 주식, 사업 계속, 근로자 80% 승계와 3년 사후관리를 모두 확인해야 한다"
+            if act.qualified else "비적격합병으로 계산했다. 소멸법인 자산의 양도차익과 주주 의제배당이 한꺼번에 과세된다"), "법인세법 제44조")
+    return out
+
+
 def check_plan(fam: Family, plan: Plan) -> list[Finding]:
-    out = [f for a in plan.actions for f in check_action(fam, a)]
+    founded = frozenset(a.target or CORP for a in plan.actions if a.kind == "found_corp")
+    out = [f for a in plan.actions for f in check_action(fam, a, founded | {CORP})]
+    born = {a.target or CORP: a.year for a in plan.actions if a.kind == "found_corp"}
+    gone = {a.source: a.year for a in plan.actions if a.kind == "merge"}
+    for a in plan.actions:
+        used = {x for x in (a.source, a.target, *a.shares) if x} - {m.id for m in fam.members}
+        for c in used:
+            late = c not in born and c not in {x.id for x in fam.corporations}
+            if late or (c in born and a.year < born[c]) or (c in gone and (a.year > gone[c] or (a.year == gone[c] and a.kind == "invest"))):
+                out.append(Finding("reject", "CORP_MISSING", f"{c}: 설립 전이거나 합병으로 없어진 법인을 거래에 썼다"))
+    split = {}
+    for a in plan.actions:
+        if a.kind == "family_loan" and a.loan_rate is not None and a.loan_rate < .046 and a.target not in {m.id for m in fam.members}:
+            split.setdefault(a.source, set()).add(a.target)
+    if any(len(v) > 1 for v in split.values()):
+        out.append(Finding("expert_review", "LOAN_SPLIT", "한 사람이 여러 법인에 저리로 나눠 빌려준다. 증여의제 기준금액을 피하려는 분할로 보일 수 있다", "국세기본법 제14조, 상증세법 제45조의5"))
     moves: dict[str, list[tuple[int, str, str]]] = {}
     for a in plan.actions:
         if a.asset_id and a.target and a.kind in {"gift_asset", "related_sale", "exchange"}:
@@ -119,10 +178,14 @@ def check_plan(fam: Family, plan: Plan) -> list[Finding]:
 
 def check_result(plan: Plan, r: Result, bench: Result) -> list[Finding]:
     out = []
+    if max(r.unsupported.values(), default=0) > .01:
+        out.append(Finding("reject", "UNSUPPORTED_TAX", " / ".join(r.unsupported) + ". 이 경우의 법인세와 증여의제를 계산하지 못한다", "법인세법 제52조, 상증세법 제45조의5"))
     planned = [a for a in plan.actions if a.trigger is None]
     for i, a in enumerate(planned):
         p = [x["probability"] for x in r.log if x["t"] == a.year and x["from"] == a.source
              and (x["to"] == a.target or a.target is None)]
+        if a.kind == "capital_reduction" and a.source == a.target:
+            p = [x["probability"] for x in r.log if x["t"] == a.year and x["kind"] == a.kind and x["to"] == a.target]
         if r.log and a.kind != "found_corp" and max(p, default=0) < min(MIN_EXECUTION, .9 * _alive(r, a)):
             out.append(Finding("reject", "UNFUNDED", f"{a.year}년 차 {a.kind}: 자금이나 소유 지분이 모자라 실행되지 않는 경로가 많다"))
     for y in sorted({a.year for a in planned}):

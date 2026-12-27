@@ -98,7 +98,7 @@ def test_every_executed_corporate_plan_really_funds_the_corporation():
     r = o._simulate(p, o.mk)
     loans = [x for x in r.log if x["kind"] == "family_loan" and x["to"] == CORP]
     assert loans and loans[0]["cash"] > 9 * EOK
-    assert r.tax_nominal["corporate"].mean() > 0 and bench.tax_nominal["corporate"].mean() == 0
+    assert r.tax_nominal["corporate"].mean() > 0 and "corporate" not in bench.tax_nominal
 
 
 def test_pair_statistics_and_expected_shortfall():

@@ -13,7 +13,7 @@ from itertools import permutations
 
 import numpy as np
 
-from .model import Action, AssetKind, Family, Plan, Trigger
+from .model import Action, AssetKind, Family, Plan, Trigger, equity
 from .rulebook import RuleBook
 from .simulate import CORP, Market, Result, Simulator, build_market
 from .substance import FUNDING_CODES, Finding, check_plan, check_result
@@ -81,7 +81,7 @@ def measure(r: Result, bench: Result, s: Settings) -> dict:
     }
 
 
-STEP = {"borrow": 0, "sell": 1, "found_corp": 2, "exchange": 3, "gift_asset": 4, "gift_cash": 5, "family_loan": 6,
+STEP = {"borrow": 0, "sell": 1, "found_corp": 2, "contribute": 2.3, "capital_increase": 2.5, "merge": 2.7, "capital_reduction": 2.9, "exchange": 3, "gift_asset": 4, "gift_cash": 5, "family_loan": 6,
         "related_sale": 7, "invest": 9}
 
 
@@ -93,9 +93,33 @@ def order(acts: list[Action]) -> list[Action]:
 # ── 후보 생성 ───────────────────────────────────────────────
 
 def _owners(fam: Family):
+    """구성원이 직접 가진 자산 지분. 법인 소유분은 법인 거래로만 움직인다."""
+    people = {m.id for m in fam.members}
     for a in fam.assets:
         for h in a.holdings:
-            yield a, h
+            if h.owner_id in people:
+                yield a, h
+
+
+def _stakes(fam: Family):
+    """(법인, 구성원 주주, 지분의 시가 순자산)"""
+    people, nav = {m.id for m in fam.members}, fam.corp_nav()
+    for c in fam.corporations:
+        for h in c.shareholders:
+            if h.owner_id in people:
+                yield c, h, nav[c.id] * h.share
+
+
+def _mergeable(fam: Family):
+    """(소멸, 존속) 후보. 완전자회사가 아니면 작은 쪽을 없앤다."""
+    nav = fam.corp_nav()
+    for i, a in enumerate(fam.corporations):
+        for b in fam.corporations[i + 1:]:
+            small, big = sorted((a, b), key=lambda c: nav[c.id])
+            if any(h.owner_id == small.id for h in big.shareholders):
+                small, big = big, small
+            if nav[small.id] > 0:
+                yield small, big
 
 
 def _donees(fam: Family, donor: str):
@@ -134,6 +158,23 @@ def generate_atoms(fam: Family) -> list[list[Action]]:
             atoms.append([Action(kind="found_corp", year=0, source=young[0], shares={i: 5_000_000 for i in young}),
                           Action(kind="family_loan", year=0, source=d0, target=CORP, amount=int(x * EOK), loan_rate=0),
                           Action(kind="invest", year=0, source=CORP)])
+    for c, h, value in _stakes(fam):
+        if fam.generation(h.owner_id) == 0 or value < EOK:
+            continue
+        for m, (rel, gap) in _donees(fam, h.owner_id):
+            for v in {min(1.0, round(x / value, 3)) for x in ((6 * EOK,) if rel == "spouse" else (3 * EOK, 8 * EOK))}:
+                for y in (0, 5):
+                    if y < T:
+                        atoms.append([Action(kind="gift_asset", year=y, source=h.owner_id, target=m.id, asset_id=equity(c.id),
+                                             fraction=v, donor_pays_tax=rel != "spouse")])
+    for c in fam.corporations:
+        for m in fam.members:
+            if fam.generation(m.id) <= 1 and m.cash >= .5 * EOK:
+                for ratio in (.7, 1.0):
+                    atoms.append([Action(kind="capital_increase", year=0, source=m.id, target=c.id, price_ratio=ratio,
+                                         shares={m.id: int(m.cash * .6)})])
+    for small, big in _mergeable(fam):
+        atoms.append([Action(kind="merge", year=0, source=small.id, target=big.id)])
     for d in fam.members:
         if fam.generation(d.id) == 0 or d.cash < .3 * EOK:
             continue
@@ -149,6 +190,8 @@ def _elder(fam: Family) -> str:
     worth = {m.id: m.cash for m in fam.members}
     for a, h in _owners(fam):
         worth[h.owner_id] += a.market_value * h.share - h.loan - h.deposit
+    for _, h, v in _stakes(fam):
+        worth[h.owner_id] += v
     top = max(fam.generation(m.id) for m in fam.members)
     return max((m.id for m in fam.members if fam.generation(m.id) == top), key=lambda i: worth[i])
 
@@ -170,8 +213,9 @@ def template_plans(fam: Family) -> list[Plan]:
     add("S02", "상속 + 배우자공제 한도 활용", spouse_share="deduction_max")
     add("S15a", "상속 + 연부연납 없이 즉시 납부", installment=False)
     add("S15b", "상속 + 연부연납 + 담보대출", bridge_loan=True)
+    _corporate_templates(fam, add, d, kids, grand)
     if not re:
-        return P
+        return [p for p in P if p.actions or p.code in {"S01", "S02", "S15a", "S15b"}]
     main, h = re[0]
     val = main.market_value * h.share
     frac = lambda x: min(1.0, round(x / val, 3))
@@ -217,6 +261,14 @@ def template_plans(fam: Family) -> list[Plan]:
                 Action(kind="sell", year=0, source=d, asset_id=main.id, fraction=1), *head,
                 Action(kind="family_loan", year=0, source=d, target=CORP, amount=int(10 * EOK), loan_rate=0),
                 Action(kind="invest", year=0, source=CORP), Action(kind="invest", year=0, source=d)])
+            if grand and kids:
+                add("S12", "자녀 지주회사 + 손자녀 투자법인으로 나눠 매각대금 투자", [
+                    Action(kind="sell", year=0, source=d, asset_id=main.id, fraction=1),
+                    Action(kind="found_corp", year=0, source=kids[0], target="HC", shares={x: 10_000_000 for x in kids}),
+                    Action(kind="found_corp", year=0, source=grand[0], target="IC", shares=contrib),
+                    Action(kind="family_loan", year=0, source=d, target="HC", amount=int(8 * EOK), loan_rate=0),
+                    Action(kind="family_loan", year=0, source=d, target="IC", amount=int(8 * EOK), loan_rate=0),
+                    *[Action(kind="invest", year=0, source=x) for x in ("HC", "IC", d)]])
             rent = [(a, x) for a, x in _owners(fam) if a.kind == AssetKind.COMMERCIAL and not a.no_transfer and not a.no_sale
                     and fam.generation(x.owner_id) >= 1]
             if rent:
@@ -239,6 +291,39 @@ def template_plans(fam: Family) -> list[Plan]:
                 g(to, 4 * EOK, 1, donor_pays_tax=True).model_copy(update={
                     "trigger": Trigger(asset_id=main.id, op=op, ratio=ratio, until=min(10, T))})])
     return [p for p in P if p.actions or p.code in {"S01", "S02", "S15a", "S15b"}]
+
+
+def _corporate_templates(fam: Family, add, d: str, kids: list[str], grand: list[str]):
+    """이미 있는 법인을 이용한 구조. 증자·감자·합병·지주회사 전환."""
+    cash = {m.id: m.cash for m in fam.members}
+    stakes = sorted((x for x in _stakes(fam) if x[1].owner_id == d), key=lambda x: -x[2])
+    young = [x for x in kids + grand if cash[x] >= 3e7]
+    for c, h, value in stakes[:1]:
+        eq, heirs = equity(c.id), (kids or grand)
+        if heirs:
+            give = lambda f: [Action(kind="gift_asset", year=0, source=d, target=x, asset_id=eq, fraction=f, donor_pays_tax=True) for x in heirs[:1]]
+            add("C01", f"{c.name} 주식 10억 상당 증여 (자녀)", give(min(1.0, round(10 * EOK / value, 3))))
+            add("C02", f"{c.name} 주식 10년 간격 분할 증여", [a.model_copy(update={"year": y}) for y in (0, 10) if y < fam.assumptions.horizon
+                                                      for a in give(min(1.0, round(5 * EOK / value, 3)))])
+        if young:
+            subs = {x: int(cash[x] * .7) for x in young}
+            add("C03", f"{c.name} 제3자배정 증자 (자녀·손자녀, 평가액 발행)", [
+                Action(kind="capital_increase", year=0, source=young[0], target=c.id, shares=subs)])
+            add("C04", f"{c.name} 저가 증자 (평가액의 60%)", [
+                Action(kind="capital_increase", year=0, source=young[0], target=c.id, shares=subs, price_ratio=.6)])
+        if c.cash > 2 * EOK:
+            f = min(.5, round(.6 * c.cash / value, 3))
+            add("C05", f"{c.name} 유상감자 ({next(m.name for m in fam.members if m.id == d)} 주식 소각)", [
+                Action(kind="capital_reduction", year=0, source=d, target=c.id, fraction=f)])
+        if young:
+            add("C08", f"지주회사 설립 후 {c.name} 주식 현물출자", [
+                Action(kind="found_corp", year=0, source=young[0], target="HC", shares={x: int(cash[x] * .5) for x in young}),
+                Action(kind="contribute", year=0, source=d, target="HC", asset_id=eq, fraction=1)])
+    for i, (small, big) in enumerate(list(_mergeable(fam))[:2]):
+        n = "" if i == 0 else "b"
+        add(f"C06{n}", f"적격합병: {small.name} → {big.name}", [Action(kind="merge", year=0, source=small.id, target=big.id)])
+        if i == 0:
+            add("C07", f"비적격합병: {small.name} → {big.name}", [Action(kind="merge", year=0, source=small.id, target=big.id, qualified=False)])
 
 
 # ── 탐색 ────────────────────────────────────────────────────
@@ -386,7 +471,8 @@ class Optimizer:
         limit = stage1.metrics["tax_pv"] * (1 + self.s.tax_tolerance)
         near = [e for e in sound if e.metrics["tax_pv"] <= limit]
         stage2 = max(near, key=lambda e: e.metrics["utility"])
-        corp = lambda e: any(a.kind == "found_corp" for a in e.plan.actions)
+        corp_ids = {c.id for c in self.fam.corporations}
+        corp = lambda e: any(a.kind == "found_corp" or a.target in corp_ids or (a.asset_id or "").endswith("_EQ") for a in e.plan.actions)
         cond = lambda e: any(a.trigger for a in e.plan.actions)
         pick = lambda xs, key: max(xs, key=key) if xs else None
         slots = {
@@ -418,7 +504,7 @@ class Optimizer:
             when = {}
             for a in moved:
                 if a.kind in {"sell", "found_corp"}:
-                    when[CORP if a.kind == "found_corp" else a.source] = a.year
+                    when[(a.target or CORP) if a.kind == "found_corp" else a.source] = a.year
             inv = [a.model_copy(update={"year": when.get(a.source, a.year)}) for a in plan.actions if a.kind == "invest"]
             p = plan.model_copy(update={"actions": order(moved + inv)})
             r = self._simulate(p, self.search_mk)
@@ -463,16 +549,40 @@ def pareto(items: list[Evaluated]) -> list[str]:
 
 
 VERB = {"gift_asset": "증여", "gift_cash": "현금증여", "sell": "매각", "related_sale": "가족매매", "exchange": "교환",
-        "family_loan": "대여", "found_corp": "법인설립", "invest": "투자", "borrow": "담보대출"}
+        "family_loan": "대여", "found_corp": "법인설립", "invest": "투자", "borrow": "담보대출", "capital_increase": "증자",
+        "contribute": "현물출자", "capital_reduction": "주식소각(감자)", "merge": "합병"}
+NEW_CORPS = {CORP: "가족법인", "HC": "지주회사", "IC": "투자법인"}
+
+
+def corp_names(fam: Family, plans: list[Plan] = ()) -> dict[str, str]:
+    """법인과 법인 지분의 표시 이름. 계획에서 새로 세우는 법인까지 포함한다."""
+    n = {c.id: c.name for c in fam.corporations}
+    for p in plans:
+        for a in p.actions:
+            if a.kind == "found_corp":
+                n.setdefault(a.target or CORP, NEW_CORPS.get(a.target or CORP, f"신설법인 {a.target}"))
+    n.setdefault(CORP, NEW_CORPS[CORP])
+    return n | {equity(k): f"{v} 주식" for k, v in n.items()}
 
 
 def label(fam: Family, a: Action) -> str:
-    names = {m.id: m.name for m in fam.members} | {CORP: "가족법인"}
-    asset = {x.id: x.name for x in fam.assets} | {"FC_EQ": "법인지분"}
-    what = f"{asset.get(a.asset_id, '')} {a.fraction * 100:.0f}% " if a.asset_id else f"{a.amount / EOK:.1f}억 " if a.amount else ""
+    corp = corp_names(fam) | NEW_CORPS | {equity(k): f"{v} 주식" for k, v in NEW_CORPS.items()}
+    names = {m.id: m.name for m in fam.members} | corp
+    asset = {x.id: x.name for x in fam.assets} | corp
+    at = "" if a.price_ratio == 1 else f" (평가액의 {a.price_ratio * 100:.0f}%)"
+    if a.kind == "found_corp":
+        return f"{names.get(a.target or CORP, a.target)} 설립 ({', '.join(names.get(k, k) for k in a.shares)} 출자)"
+    if a.kind == "capital_increase":
+        return f"{names.get(a.target, a.target)} 증자 {sum(a.shares.values()) / EOK:.1f}억: {', '.join(names.get(k, k) for k in a.shares)}{at}"
+    if a.kind == "capital_reduction":
+        who = "전 주주 균등" if a.source == a.target else names[a.source]
+        return f"{names.get(a.target, a.target)} 감자: {who} 주식 {a.fraction * 100:.0f}% 소각{at}"
+    if a.kind == "merge":
+        return f"{'적격' if a.qualified else '비적격'}합병: {names.get(a.source, a.source)} → {names.get(a.target, a.target)}{'' if a.price_ratio == 1 else f' (공정비율의 {a.price_ratio * 100:.0f}%)'}"
+    what = f"{asset.get(a.asset_id, '')} 보유분의 {a.fraction * 100:.0f}% " if a.asset_id else f"{a.amount / EOK:.1f}억 " if a.amount else ""
     if a.kind == "invest":
-        return f"{names[a.source]} 남은 현금을 금융자산에 투자"
-    who = names[a.source] + (f"→{names[a.target]}" if a.target else "")
+        return f"{names.get(a.source, a.source)} 남은 현금을 금융자산에 투자"
+    who = names.get(a.source, a.source) + (f"→{names.get(a.target, a.target)}" if a.target else "")
     return f"{who} {what}{VERB[a.kind]}"
 
 

@@ -80,12 +80,13 @@ def build_pdf(r: dict) -> bytes:
     S += [P("2. 가족 구조", h2), table([["구성원", "출생", "세법상 거주지", "현금", "세후 연소득"]] + [
         [x["name"], x["birth_year"], x["tax_residency"], eok(x["cash"]), eok(x["net_income"])] for x in r["family"]["members"]], [38, 28, 36, 34, 34])]
     c = r["balance_sheet"]["consolidated"]
-    S += [P("3. 연결 재무상태표", h2), table([["구성원", "부동산", "금융자산", "현금", "대출", "보증금", "순자산"]] + [
-        [x["name"], eok(x["real_estate"]), eok(x["financial"]), eok(x["cash"]), eok(x["loans"]), eok(x["deposits"]), eok(x["net_worth"])]
-        for x in r["balance_sheet"]["members"]] + [["연결 합계", eok(c["real_estate"]), eok(c["financial"]), eok(c["cash"]), eok(c["loans"]),
-                                                   eok(c["deposits"]), eok(c["net_worth"])]], [26] + [24] * 6)]
+    cols = ("real_estate", "business", "financial", "cash", "corporate_equity", "loans", "deposits", "net_worth")
+    S += [P("3. 연결 재무상태표", h2), table([["구성원·법인", "부동산", "사업", "금융자산", "현금", "법인지분", "대출", "보증금", "순자산"]] + [
+        [x["name"]] + [eok(x.get(k, 0)) for k in cols] for x in r["balance_sheet"]["members"] + r["balance_sheet"]["corporations"]]
+        + [["연결 합계 (지분 상계)"] + [eok(c[k]) if k in c else "-" for k in cols]], [30] + [18] * 8)]
     KN = {"inheritance": "상속세", "settle_inheritance": "잔여 상속세 (기간 말 정산)", "gift": "증여세", "cgt": "양도소득세", "acquisition": "취득세",
-          "settle_acquisition": "잔여 상속 취득세", "income": "임대·금융소득세", "holding": "보유세", "corporate": "법인세", "settle_corporate": "법인 청산·배당세"}
+          "settle_acquisition": "잔여 상속 취득세", "income": "임대·금융소득세", "holding": "보유세", "corporate": "법인세", "settle_corporate": "법인 청산·배당세",
+          "registration": "등록면허세", "securities": "증권거래세"}
     keys = [k for k in KN if b["tax_by_type"].get(k) or m["tax_by_type"].get(k)]
     S += [P("4. 세목별 기대 세금 (명목)", h2), table([["세목", "현재 구조 유지", "균형 전략"]] + [
         [KN[k], eok(b["tax_by_type"].get(k, 0)), eok(m["tax_by_type"].get(k, 0))] for k in keys], [70, 50, 50])]
@@ -115,7 +116,7 @@ def build_pdf(r: dict) -> bytes:
     S.append(P("11. 가정이 틀렸을 때 (균형 전략 - 유지)", h2))
     S.append(table([["상황", "순자산 차이", "표준오차", "세금 차이"]] + [[x["case"], eok(x["wealth_vs_hold"], True), eok(x["se"]), eok(x["tax_vs_hold"], True)] for x in r["robustness"]], [76, 32, 30, 32]) if r["robustness"] else P("비교할 전략이 없다."))
     S.append(P("12. 적용 법령", h2))
-    KS = {"official_verified": "원문 확인", "secondary_checked": "2차 자료 확인", "pending_review": "미확인"}
+    KS = {"official_verified": "전문가 검토", "text_checked": "원문 대조", "secondary_checked": "2차 자료 확인", "pending_review": "미확인"}
     S.append(table([["법령", "조문", "시행일", "검증 상태"]] + [[x["law"], x["article"], x["effective_from"] + (f" ~ {x['effective_to']}" if x["effective_to"] else ""), KS[x["status"]]] for x in r["rules"]], [58, 52, 38, 26]))
     S.append(P("13. 실행 일정과 확인 사항", h2))
     for s in best["steps"]:

@@ -76,7 +76,7 @@ export function fromSupabase(rows: MemberRow[], assets: AssetRow[], baseYear: nu
   return {
     notes,
     family: {
-      name: '우리 가족', members, assets: out, prior_gifts: [], family_loans: [], synthetic: false,
+      name: '우리 가족', members, assets: out, corporations: [], prior_gifts: [], family_loans: [], synthetic: false,
       assumptions: { base_year: baseYear, horizon: 20, discount_rate: 0.03 },
     },
   };

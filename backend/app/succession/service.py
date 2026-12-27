@@ -12,9 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import ENGINE_VERSION
 from .model import AssetKind, Family, Plan
 from .mortality import SOURCE as LIFE_TABLE
-from .optimize import Evaluated, Optimizer, Settings, describe, label
+from .optimize import Evaluated, Optimizer, Settings, corp_names, describe, label
 from .rulebook import RuleBook
-from .simulate import CORP, EQUITY, PORTFOLIO
+from .simulate import PORTFOLIO, Simulator, build_market
 
 SLOTS = {
     "max_tax_saving": "합법적 절세 효과 최대화", "balanced": "절세·자산성장 균형", "conservative": "보수적 자산보존",
@@ -25,14 +25,21 @@ RULES_BY_KIND = {
     "burdened_gift": ["inh_gift_brackets", "gift_deduction", "generation_skip", "acquisition", "capital_gains", "non_business_land"],
     "gift_cash": ["inh_gift_brackets", "gift_deduction", "generation_skip"],
     "sell": ["capital_gains", "non_business_land", "income_brackets", "gift_carryover_basis"],
-    "related_sale": ["capital_gains", "unfair_transaction", "low_price_transfer", "acquisition"],
+    "related_sale": ["capital_gains", "share_transfer", "unfair_transaction", "low_price_transfer", "acquisition"],
     "exchange": ["capital_gains", "non_business_land", "acquisition"],
     "family_loan": ["free_loan", "specific_corporation"], "contribution": ["corporate_income", "unlisted_share_valuation"],
+    "capital_increase": ["capital_increase", "unlisted_share_valuation", "capital_registration"],
+    "contribute": ["capital_increase", "unlisted_share_valuation", "share_transfer", "capital_gains", "acquisition"],
+    "capital_reduction": ["capital_reduction", "unlisted_share_valuation", "financial_income"],
+    "merge": ["merger", "merger_gift", "merger_acquisition", "unlisted_share_valuation"],
     "inheritance": ["inh_gift_brackets", "inheritance_deduction", "prior_gift_addback", "rapid_reinheritance", "installment"],
     "borrow": [], "invest": ["financial_income"],
 }
 LIMITATIONS = [
-    "세법 규칙은 전문매체·국세청 자료로 교차 확인했고 법령 원문 대조와 세무사 검토는 끝나지 않았다.",
+    "세법 규칙 일부만 법령 원문과 대조했다(규칙 표의 '원문 대조'). 세무사 검토를 받은 규칙은 없다.",
+    "합병: 적격 요건은 사용자가 고른 가정이다. 승계 결손금은 쓰지 않고, 분할·포괄적 주식교환·지주회사 과세이연은 계산하지 않는다.",
+    "법인이 주주로서 불균등 증자·감자·합병의 이익을 주고받는 구조는 계산하지 못해 후보에서 뺀다.",
+    "자본거래의 평가는 보충적 평가액을 쓴다. 실제 신고에는 감정·유사매매 가액이 우선할 수 있다.",
     "1세대1주택 비과세·다주택 중과, 배당세액공제, 가업상속공제, 동거주택공제, 물납은 계산하지 않는다.",
     "종합부동산세·재산세는 입력한 보유세가 자산가격에 비례해 변한다고 가정한다.",
     "분석기간 말에 생존한 부모·조부모는 그 시점에 상속이 일어난다고 보고 남은 세금을 확정한다.",
@@ -58,24 +65,33 @@ class AnalyzeRequest(BaseModel):
 
 def balance_sheet(fam: Family) -> dict:
     rows = {m.id: {"id": m.id, "name": m.name, "cash": m.cash, "real_estate": 0, "financial": 0, "loans": 0,
-                   "deposits": 0, "family_receivable": 0, "family_payable": 0} for m in fam.members}
+                   "deposits": 0, "family_receivable": 0, "family_payable": 0, "corporate_equity": 0} for m in fam.members}
+    nav = fam.corp_nav()
+    corps = {c.id: {"id": c.id, "name": c.name, "cash": c.cash, "real_estate": 0, "financial": 0, "business": 0, "loans": 0,
+                    "deposits": 0, "family_payable": 0, "corporate_equity": 0, "net_worth": round(nav[c.id]),
+                    "shareholders": {h.owner_id: h.share for h in c.shareholders}} for c in fam.corporations}
+    for c in fam.corporations:
+        for h in c.shareholders:
+            (rows.get(h.owner_id) or corps[h.owner_id])["corporate_equity"] += round(nav[c.id] * h.share)
     for a in fam.assets:
         for h in a.holdings:
-            r = rows[h.owner_id]
-            r["real_estate" if a.is_real_estate else "financial"] += round(a.market_value * h.share)
+            r = rows.get(h.owner_id) or corps[h.owner_id]
+            r["real_estate" if a.is_real_estate else a.kind.value] += round(a.market_value * h.share)
             r["loans"] += h.loan
             r["deposits"] += h.deposit
     for l in fam.family_loans:
         rows[l.lender_id]["family_receivable"] += l.principal
-        rows[l.borrower_id]["family_payable"] += l.principal
+        (rows.get(l.borrower_id) or corps[l.borrower_id])["family_payable"] += l.principal
     for r in rows.values():
-        r["net_worth"] = (r["cash"] + r["real_estate"] + r["financial"] + r["family_receivable"]
+        r["net_worth"] = (r["cash"] + r["real_estate"] + r["financial"] + r["family_receivable"] + r["corporate_equity"]
                           - r["loans"] - r["deposits"] - r["family_payable"])
     keys = ("cash", "real_estate", "financial", "loans", "deposits")
-    total = {k: sum(r[k] for r in rows.values()) for k in keys}
+    total = {k: sum(r[k] for r in [*rows.values(), *corps.values()]) for k in keys}
+    total["business"] = sum(c["business"] for c in corps.values())
+    total["eliminated_corporate_equity"] = sum(r["corporate_equity"] for r in [*rows.values(), *corps.values()])
     total["eliminated_family_loans"] = sum(l.principal for l in fam.family_loans)
-    total["net_worth"] = total["cash"] + total["real_estate"] + total["financial"] - total["loans"] - total["deposits"]
-    return {"members": list(rows.values()), "consolidated": total}
+    total["net_worth"] = total["cash"] + total["real_estate"] + total["financial"] + total["business"] - total["loans"] - total["deposits"]
+    return {"members": list(rows.values()), "corporations": list(corps.values()), "consolidated": total}
 
 
 def input_warnings(fam: Family) -> list[str]:
@@ -89,6 +105,13 @@ def input_warnings(fam: Family) -> list[str]:
             out.append(f"{a.name}: {'비사업용' if a.non_business_land else '사업용'} 토지로 계산했다. 판정이 바뀌면 양도세가 크게 달라진다")
         if a.kind == AssetKind.HOME:
             out.append(f"{a.name}: 주택 매각 양도세는 지원하지 않아 매각 전략에서 뺐다")
+        if a.kind == AssetKind.BUSINESS and a.tax_value is None:
+            out.append(f"{a.name}: 사업의 순자산(장부) 평가액이 없어 시가를 그대로 썼다. 비상장주식 평가액이 실제보다 커질 수 있다")
+    for c in fam.corporations:
+        if not any(c.past_net_income):
+            out.append(f"{c.name}: 최근 3년 순손익이 0이다. 비상장주식 평가의 순손익가치가 빠진다")
+        if not c.sme:
+            out.append(f"{c.name}: 중소기업이 아니라고 입력해 최대주주 주식 20% 할증을 적용했다")
     for m in fam.members:
         if m.tax_residency != "KR":
             out.append(f"{m.name}: 세법상 거주지 {m.tax_residency}. 증여재산공제를 배제했고 현지 세금은 계산하지 않았다")
@@ -115,6 +138,12 @@ def _trigger(fam: Family, a) -> Optional[str]:
     return f"{y + a.year}~{y + a.trigger.until}년 중 {n} 가격이 기준연도의 {a.trigger.ratio * 100:.0f}% {word}가 되는 첫 해"
 
 
+def _after(fam: Family, rb: RuleBook, plan: Plan) -> dict:
+    """상속이 섞이지 않게 아무도 사망하지 않는 경로에서 거래만 실행한 직후의 소유구조."""
+    alive = fam.model_copy(update={"assumptions": fam.assumptions.model_copy(update={"mortality": "fixed", "fixed_death_year": {}})})
+    return Simulator(alive, build_market(alive, 200, 7), rb).run(plan).ownership_after
+
+
 def _detail(e: Evaluated, fam: Family, rb: RuleBook) -> dict:
     r, y0 = e.result, fam.assumptions.base_year
     q = np.percentile(r.wealth, [5, 25, 50, 75, 95], axis=1)
@@ -124,7 +153,7 @@ def _detail(e: Evaluated, fam: Family, rb: RuleBook) -> dict:
             "tax_by_year": [{"year": y0 + t, "tax": float(v)} for t, v in enumerate(r.tax_by_year)],
             "cash": [{"year": y0 + t, "cash": float(v)} for t, v in enumerate(r.cash_mean)],
             "shortfall_by_year": [{"year": y0 + t, "p": float(v)} for t, v in enumerate(r.short_by_year)],
-            "ownership_end": r.ownership_end, "transactions": edges}
+            "ownership_end": r.ownership_end, "ownership_after": _after(fam, rb, e.plan), "transactions": edges}
 
 
 def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: None) -> dict:
@@ -143,8 +172,8 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
     robust = opt.robustness(best.plan) if best is not hold else []
     sequence = opt.order_sensitivity(best.plan)
     detail = {hold.plan.id: _detail(hold, fam, rb)}
-    for e in slots.values():
-        if e and e.plan.id not in detail:
+    for e in res["evaluated"]:
+        if not e.rejected and e.plan.id not in detail:
             detail[e.plan.id] = _detail(e, fam, rb)
     body = json.dumps(req.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
     out = {
@@ -156,7 +185,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
                  "professional_review": "없음", "synthetic": fam.synthetic, "life_table": LIFE_TABLE},
         "family": fam.model_dump(mode="json"), "balance_sheet": balance_sheet(fam),
         "names": {m.id: m.name for m in fam.members} | {a.id: a.name for a in fam.assets}
-                 | {CORP: "가족법인", EQUITY: "법인지분", PORTFOLIO: "투자포트폴리오"},
+                 | corp_names(fam, [e.plan for e in res["evaluated"]]) | {PORTFOLIO: "투자포트폴리오"},
         "benchmark_id": hold.plan.id,
         "recommendations": [{"slot": k, "title": SLOTS[k], "plan_id": e.plan.id if e else None,
                              "verdict": _verdict(e, hold, res["worth_it"])} for k, e in slots.items()],

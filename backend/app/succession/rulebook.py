@@ -19,7 +19,7 @@ import yaml
 RULE_FILE = Path(__file__).parent / "rules" / "kr.yaml"
 REQUIRED = ("rule_id", "tax_type", "law_name", "article_number", "effective_from",
             "validation_status", "parameters")
-STATUSES = {"official_verified", "secondary_checked", "pending_review"}
+STATUSES = {"official_verified", "text_checked", "secondary_checked", "pending_review"}
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,7 @@ export interface Member {
 export interface Holding {
   owner_id: string; share: number; acquisition_cost: number; acquisition_year: number; loan: number; deposit: number;
 }
-export type AssetKind = 'land' | 'commercial' | 'home' | 'financial';
+export type AssetKind = 'land' | 'commercial' | 'home' | 'financial' | 'business';
 export interface PriceModel { kind: 'gbm' | 'jump' | 'mean_reverting'; mu: number; sigma: number; [k: string]: number | string }
 export interface Asset {
   id: string; name: string; kind: AssetKind; market_value: number; tax_value: number | null; holdings: Holding[];
@@ -14,8 +14,13 @@ export interface Asset {
   non_business_land: boolean; no_sale: boolean; no_transfer: boolean; price: PriceModel; [k: string]: unknown;
 }
 export interface Assumptions { base_year: number; horizon: number; discount_rate: number; [k: string]: unknown }
+export interface Shareholder { owner_id: string; share: number; acquisition_cost: number; acquisition_year: number }
+export interface Corporation {
+  id: string; name: string; founded_year: number; shareholders: Shareholder[]; cash: number; paid_in: number;
+  past_net_income: number[]; small_family: boolean; sme: boolean;
+}
 export interface Family {
-  name: string; members: Member[]; assets: Asset[]; prior_gifts: { donor_id: string; donee_id: string; year: number; amount: number }[];
+  name: string; members: Member[]; assets: Asset[]; corporations?: Corporation[]; prior_gifts: { donor_id: string; donee_id: string; year: number; amount: number }[];
   family_loans: { lender_id: string; borrower_id: string; principal: number }[]; assumptions: Assumptions; synthetic: boolean;
 }
 
@@ -35,17 +40,17 @@ export interface PlanRow {
 export interface Transaction {
   kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
   fraction?: number; market_value?: number; tax_value?: number; debt?: number; cash?: number; gift_tax?: number; cgt?: number;
-  acquisition_tax?: number; cost?: number; family_loan?: number;
+  acquisition_tax?: number; cost?: number; family_loan?: number; income_tax?: number; benefit?: number; price?: number; qualified?: number;
 }
 export interface Detail {
   fan: { year: number; p5: number; p25: number; p50: number; p75: number; p95: number; mean: number }[];
   tax_by_year: { year: number; tax: number }[]; cash: { year: number; cash: number }[];
   shortfall_by_year: { year: number; p: number }[];
-  ownership_end: Record<string, Record<string, number>>; transactions: Transaction[];
+  ownership_end: Record<string, Record<string, number>>; ownership_after: Record<string, Record<string, number>>; transactions: Transaction[];
 }
 export interface RuleRow {
   rule_id: string; version: number; law: string; article: string; effective_from: string; effective_to: string | null;
-  status: 'official_verified' | 'secondary_checked' | 'pending_review'; source_url: string | null; note: string;
+  status: 'official_verified' | 'text_checked' | 'secondary_checked' | 'pending_review'; source_url: string | null; note: string;
 }
 export interface Analysis {
   meta: {
@@ -53,7 +58,7 @@ export interface Analysis {
     paths: number; evaluations: number; pruned: Record<string, number>; tax_tolerance: number; professional_review: string; synthetic: boolean;
   };
   family: Family;
-  balance_sheet: { members: Record<string, number | string>[]; consolidated: Record<string, number> };
+  balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, number | string | Record<string, number>>[]; consolidated: Record<string, number> };
   names: Record<string, string>; benchmark_id: string;
   recommendations: { slot: string; title: string; plan_id: string | null; verdict: string }[];
   plans: PlanRow[]; pareto: string[]; detail: Record<string, Detail>;

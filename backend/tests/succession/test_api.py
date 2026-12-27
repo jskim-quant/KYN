@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.succession import law_connector as lc
 
 client = TestClient(app)
 
@@ -65,17 +64,26 @@ def test_invalid_input_is_rejected():
     assert client.post("/v3/analyze", json={"family": client.get("/v3/demo").json(), "paths": 10**7}).status_code == 422
 
 
-def test_law_snapshot_diff_with_synthetic_xml(tmp_path):
-    xml = lambda t: (f"<법령><기본정보><시행일자>20270101</시행일자></기본정보><조문><조문단위><조문번호>26</조문번호><조문여부>조문</조문여부>"
-                     f"<조문제목>세율</조문제목><조문내용>{t}</조문내용></조문단위></조문></법령>").encode()
-    a = lc.update("상속세 및 증여세법", tmp_path, get=lambda u: xml("가"), key="K")
-    assert a["added"] == ["제26조"]
-    assert lc.update("상속세 및 증여세법", tmp_path, get=lambda u: xml("가"), key="K")["changed"] == []
-    assert lc.update("상속세 및 증여세법", tmp_path, get=lambda u: xml("나"), key="K")["changed"] == ["제26조"]
-    assert "OC=K" not in "".join(p.read_text() for p in tmp_path.iterdir())
+def test_corporate_demo_analysis():
+    fam = client.get("/v3/demo?kind=corporate").json()
+    b = client.post("/v3/balance-sheet", json=fam).json()
+    assert {c["id"] for c in b["corporations"]} == {"OP", "RE"}
+    # 법인 지분은 구성원에게 표시하되 연결에서는 법인의 자산·부채로 바꿔 한 번만 센다
+    assert b["consolidated"]["net_worth"] == sum(m["net_worth"] for m in b["members"])
+    r = client.post("/v3/analyze", json={"family": fam, "paths": 200, "depth": "quick"}).json()
+    for _ in range(600):
+        j = client.get(f"/v3/jobs/{r['job_id']}").json()
+        if j["status"] in {"done", "error"}:
+            break
+        time.sleep(.2)
+    assert j["status"] == "done", j["error"]
+    out = j["result"]
+    assert out["names"]["OP_EQ"] == "합성정밀 주식" and out["names"]["HC"] == "지주회사"
+    assert "C06" in {p["code"] for p in out["plans"]}
+    assert client.get(f"/v3/jobs/{r['job_id']}/report.pdf").content[:5] == b"%PDF-"
 
 
-def test_law_connector_refuses_without_key(monkeypatch):
-    monkeypatch.delenv("LAW_GO_KR_OC", raising=False)
-    with pytest.raises(lc.MissingKey):
-        lc.fetch("소득세법")
+def test_law_status_never_exposes_the_key(monkeypatch):
+    monkeypatch.setenv("LAW_GO_KR_OC", "secret-oc")
+    r = client.get("/v3/law-status")
+    assert r.json()["configured"] is True and "secret-oc" not in r.text

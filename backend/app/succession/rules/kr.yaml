@@ -1,8 +1,9 @@
 # 시행일별 세법 규칙. 금액 단위는 원.
 # validation_status
-#   secondary_checked : 2026-12-27에 전문매체·법무/세무법인·국세청 자료로 교차 확인. 법령 원문 대조 전.
-#   pending_review    : 기존 코드 또는 일반 지식에서 옮긴 값. 이번에 출처를 확인하지 못함.
-# official_verified(원문 대조 완료)인 규칙은 아직 하나도 없다. reviewer가 null이면 세무사 검토 전이다.
+#   text_checked      : 2026-12-27에 국가법령정보센터의 법령 원문을 읽고 값을 대조함. 세무사 검토는 받지 않음.
+#   secondary_checked : 전문매체·법무/세무법인·국세청 자료로 교차 확인. 법령 원문 대조 전.
+#   pending_review    : 기존 코드 또는 일반 지식에서 옮긴 값. 출처를 확인하지 못함.
+# official_verified(원문 대조 + 전문가 검토)인 규칙은 아직 하나도 없다. reviewer가 null이면 세무사 검토 전이다.
 # 규칙이 바뀌면 덮어쓰지 말고 effective_to를 닫고 새 항목을 추가한다.
 
 - rule_id: inh_gift_brackets
@@ -22,8 +23,8 @@
   law_name: 상속세 및 증여세법
   article_number: "제53조, 제53조의2"
   effective_from: 2024-01-01
-  source_url: https://korea.legal/wiki/상속세-및-증여세법-제53조/
-  validation_status: secondary_checked
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
   note: 10년 합산. 직계존속 공제는 부모·조부모를 합쳐 한 번만 쓴다. 수증자가 거주자일 때만 적용.
   parameters:
     spouse: 600000000
@@ -40,9 +41,9 @@
   law_name: 상속세 및 증여세법
   article_number: "제57조"
   effective_from: 2016-01-01
-  source_url: null
-  validation_status: secondary_checked
-  note: 기존 저장소 lib/rules/registry.ts 근거를 승계. 중간 세대가 사망한 경우 할증 배제.
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
+  note: 중간 세대가 사망한 경우 할증 배제.
   parameters: {general: 0.30, minor_over: 0.40, minor_threshold: 2000000000}
 
 - rule_id: filing_credit
@@ -50,8 +51,8 @@
   law_name: 상속세 및 증여세법
   article_number: "제69조"
   effective_from: 2019-01-01
-  source_url: null
-  validation_status: pending_review
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
   parameters: {rate: 0.03}
 
 - rule_id: inheritance_deduction
@@ -59,8 +60,8 @@
   law_name: 상속세 및 증여세법
   article_number: "제18조~제24조"
   effective_from: 2016-01-01
-  source_url: https://enjoytax.net/blog/spouse-inheritance-tax-deduction-limit
-  validation_status: secondary_checked
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
   note: 배우자공제 = min(실제 상속분, 법정상속분 한도 - 배우자 사전증여 과세표준, 30억), 최소 5억. 배우자 단독상속은 일괄공제 배제. 제24조 종합한도 반영.
   parameters:
     basic: 200000000
@@ -80,8 +81,8 @@
   law_name: 상속세 및 증여세법
   article_number: "제13조, 제28조"
   effective_from: 2000-01-01
-  source_url: https://wikidocs.net/blog/@TaxSave/32309/
-  validation_status: secondary_checked
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
   parameters: {heir_years: 10, non_heir_years: 5}
 
 - rule_id: rapid_reinheritance
@@ -137,6 +138,7 @@
   law_name: 상속세 및 증여세법 시행령
   article_number: "제54조"
   effective_from: 2018-02-13
+  effective_to: 2026-02-26
   source_url: https://brunch.co.kr/@raiope/53
   validation_status: secondary_checked
   note: 최대주주 20% 할증은 중소기업 제외를 가정해 미적용.
@@ -149,14 +151,33 @@
     capitalization_rate: 0.10
     nav_only_age: 3
 
+- rule_id: unlisted_share_valuation
+  rule_version: 2
+  tax_type: inheritance_gift
+  law_name: 상속세 및 증여세법 시행령
+  article_number: "제54조"
+  effective_from: 2026-02-27
+  source_url: https://www.law.go.kr/법령/상속세및증여세법시행령
+  validation_status: text_checked
+  note: 부동산·주식 비중 80% 이상 법인은 가중평균액이 순자산가치보다 낮을 때만 순자산가치로 평가. 순손익가치 환원율 10%는 시행규칙이라 2차 확인.
+  parameters:
+    earnings_weight: 3
+    asset_weight: 2
+    re_heavy_ratio: 0.50
+    nav_only_ratio: 0.80
+    nav_only_if_lower: true
+    nav_floor: 0.80
+    capitalization_rate: 0.10
+    nav_only_age: 3
+
 - rule_id: income_brackets
   tax_type: income
   law_name: 소득세법
   article_number: "제55조"
   effective_from: 2023-01-01
-  source_url: https://xn--989a00af8jnslv3dba.com/wiki/양도세
-  validation_status: secondary_checked
-  note: 3억~10억 구간 누진공제를 출처와 대조. 하위 구간은 기존 TS 엔진과 일치.
+  source_url: https://www.law.go.kr/법령/소득세법
+  validation_status: text_checked
+  note: 제55조 제1항 세율표를 원문과 대조.
   parameters:
     lower: [0, 14000000, 50000000, 88000000, 150000000, 300000000, 500000000, 1000000000]
     rate: [0.06, 0.15, 0.24, 0.35, 0.38, 0.40, 0.42, 0.45]
@@ -194,9 +215,9 @@
   article_number: "제95조, 제104조 제1항 제8호"
   promulgation_date: 2026-12-22
   effective_from: 2028-01-01
-  source_url: https://news.nate.com/view/20261219n12727
-  validation_status: secondary_checked
-  note: 2026-12-02 의결, 2026-12-22 공포. 공포본 조문은 직접 대조하지 못함.
+  source_url: "https://www.law.go.kr/법령/소득세법/(22151,20261222)"
+  validation_status: text_checked
+  note: 개인 세율표(26~65%)와 법인 추가과세 20%(법인세법 제22148호 제55조의2)는 공포본 확인. 장기보유 소득공제 배제는 제95조 새 조문이 화면에 나오지 않아 2차 자료로만 확인.
   parameters: {surcharge: 0.20, ltd_allowed: false, corporate_surcharge: 0.20}
 
 - rule_id: gift_carryover_basis
@@ -204,10 +225,22 @@
   law_name: 소득세법
   article_number: "제97조의2"
   effective_from: 2023-01-01
-  source_url: null
-  validation_status: secondary_checked
-  note: 기존 저장소 lib/rules/registry.ts 근거를 승계. 배우자·직계존비속 증여 부동산.
+  effective_to: 2024-12-31
+  source_url: https://www.law.go.kr/법령/소득세법
+  validation_status: text_checked
+  note: 배우자·직계존비속 증여 부동산. 원문 '10년 이내' 확인.
   parameters: {years: 10}
+
+- rule_id: gift_carryover_basis
+  rule_version: 2
+  tax_type: cgt
+  law_name: 소득세법
+  article_number: "제97조의2"
+  effective_from: 2025-01-01
+  source_url: https://www.law.go.kr/법령/소득세법
+  validation_status: text_checked
+  note: 부동산 10년, 주식 1년.
+  parameters: {years: 10, share_years: 1}
 
 - rule_id: unfair_transaction
   tax_type: cgt
@@ -250,11 +283,101 @@
   law_name: 법인세법
   article_number: "제55조"
   effective_from: 2026-01-01
-  source_url: https://www.taxnet.co.kr/contents/practicecommentary/practicecommentary-detail?id=11258
-  validation_status: secondary_checked
-  note: small_family는 성실신고확인대상 소규모법인(가족 임대·투자법인이 주로 해당).
+  source_url: https://www.law.go.kr/법령/법인세법
+  validation_status: text_checked
+  note: small_family는 성실신고확인대상 소규모법인(법 제60조의2 제1항 제1호, 가족 임대·투자법인이 주로 해당).
   parameters:
     lower: [0, 200000000, 20000000000, 300000000000]
     rate: [0.10, 0.20, 0.22, 0.25]
     small_family_rate: [0.20, 0.20, 0.22, 0.25]
     local_rate: 0.10
+
+- rule_id: controlling_share_premium
+  tax_type: inheritance_gift
+  law_name: 상속세 및 증여세법
+  article_number: "제63조 제3항"
+  effective_from: 2023-01-01
+  source_url: https://www.law.go.kr/법령/상속세및증여세법
+  validation_status: text_checked
+  note: 최대주주등 주식 20% 가산. 중소기업 주식은 제외. 증자·합병·감자 이익 계산에는 가산하지 않는 것으로 처리했다(시행령 확인 필요).
+  parameters: {rate: 0.20}
+
+- rule_id: intercorporate_dividend
+  tax_type: corporate
+  law_name: 법인세법
+  article_number: "제18조의2"
+  effective_from: 2023-01-01
+  source_url: https://www.law.go.kr/법령/법인세법
+  validation_status: text_checked
+  note: 출자비율 20% 미만 30%, 20~50% 80%, 50% 이상 100% 익금불산입. 차입금 이자 중 주식 비중만큼 차감. 자본감소로 받은 의제배당은 제외.
+  parameters: {min_share: [0.0, 0.20, 0.50], exclusion: [0.30, 0.80, 1.0]}
+
+- rule_id: capital_increase
+  tax_type: gift
+  law_name: 상속세 및 증여세법
+  article_number: "제39조, 시행령 제29조"
+  effective_from: 2017-01-01
+  source_url: https://www.law.go.kr/법령/상속세및증여세법시행령
+  validation_status: text_checked
+  note: 균등배정분을 넘겨 받은 신주의 이익은 금액 기준 없이 과세(제1항 제1호 다·라목). 2027-01-01부터 자기주식 처분에도 준용(법률 제22150호).
+  parameters: {threshold: 0}
+
+- rule_id: capital_reduction
+  tax_type: gift
+  law_name: 상속세 및 증여세법
+  article_number: "제39조의2, 시행령 제29조의2"
+  effective_from: 2025-02-28
+  source_url: https://www.law.go.kr/법령/상속세및증여세법시행령
+  validation_status: text_checked
+  note: 기준금액 3억원. 평가액과 대가의 차이가 30% 이상이면 0원. 2027-01-01부터 자기주식 취득에도 준용(법률 제22150호).
+  parameters: {amount: 300000000, ratio: 0.30}
+
+- rule_id: merger_gift
+  tax_type: gift
+  law_name: 상속세 및 증여세법
+  article_number: "제38조, 시행령 제28조"
+  effective_from: 2016-01-01
+  source_url: https://www.law.go.kr/법령/상속세및증여세법시행령
+  validation_status: text_checked
+  note: 대주주등(지분 1% 이상)이 얻은 이익. 기준금액은 합병 후 주식 평가액의 30%와 3억원 중 적은 금액. 기준금액을 넘으면 이익 전액이 과세된다.
+  parameters: {amount: 300000000, ratio: 0.30, min_holding: 0.01}
+
+- rule_id: merger
+  tax_type: corporate
+  law_name: 법인세법
+  article_number: "제44조~제44조의3"
+  effective_from: 2018-01-01
+  source_url: https://www.law.go.kr/법령/법인세법
+  validation_status: text_checked
+  note: 적격합병이면 양도손익이 없는 것으로 본다. 1년 이상 사업 계속, 주식 80% 이상 교부, 사업 계속, 근로자 80% 승계가 요건이고 3년 사후관리가 있다. 완전 모자회사 합병은 요건 없이 적격.
+  parameters: {min_years: 1, stock_ratio: 0.80, follow_up_years: 3}
+
+- rule_id: merger_acquisition
+  tax_type: acquisition
+  law_name: 지방세법
+  article_number: "제11조 제5항, 제15조 제1항 제3호"
+  effective_from: 2023-03-14
+  source_url: https://www.law.go.kr/법령/지방세법
+  validation_status: pending_review
+  note: 본세는 원문 확인(일반 4%, 적격합병은 중과기준세율 2%를 뺀 2%). 지방교육세·농특세 합계 0.6%는 확인하지 못한 추정치. 지방세특례제한법 감면은 미반영.
+  parameters: {general: 0.046, qualified: 0.026}
+
+- rule_id: share_transfer
+  tax_type: cgt
+  law_name: 소득세법, 증권거래세법
+  article_number: "소득세법 제104조 제1항 제11호, 증권거래세법 제8조"
+  effective_from: 2023-01-01
+  source_url: https://www.law.go.kr/법령/소득세법
+  validation_status: text_checked
+  note: 대주주가 양도하는 비상장주식. 20%, 과세표준 3억원 초과분 25%. 중소기업 외 법인을 1년 미만 보유하면 30%. 부동산과다보유법인 규정(제94조 제1항 제4호 다목)은 과점주주 밖으로 넘길 때 적용되므로 가족 간 거래에는 쓰지 않는다. 증권거래세 0.35%.
+  parameters: {lower: [0, 300000000], rate: [0.20, 0.25], short_non_sme: 0.30, securities_tax: 0.0035}
+
+- rule_id: capital_registration
+  tax_type: registration
+  law_name: 지방세법
+  article_number: "제28조 제1항 제6호"
+  effective_from: 2010-01-01
+  source_url: null
+  validation_status: pending_review
+  note: 자본금 증가 등록면허세 0.4%와 지방교육세. 대도시 3배 중과는 미반영.
+  parameters: {rate: 0.0048}

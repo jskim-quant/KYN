@@ -92,7 +92,7 @@ export default function Workspace({ load }: { load?: () => Promise<{ family: Fam
             <button className={s.plain} onClick={save}>파일로 저장</button>
             <label className={s.field}>파일 열기<input type="file" accept="application/json" onChange={(e) => open(e.target.files?.[0])} style={{ paddingTop: 8 }} /></label>
             <label className={s.field}>합성 사례 불러오기
-              <select value="" onChange={(e) => demo(e.target.value)}><option value="" disabled>상승률 선택</option><option value="conservative">보수적 (연 3%)</option><option value="base">기본 (연 5%)</option><option value="aggressive">공격적 (연 8%)</option></select></label>
+              <select value="" onChange={(e) => demo(e.target.value)}><option value="" disabled>사례 선택</option><option value="base">토지·상가 가족 (연 5% 상승)</option><option value="conservative">토지·상가 가족 (연 3%)</option><option value="aggressive">토지·상가 가족 (연 8%)</option><option value="corporate">법인 두 개를 가진 가족</option></select></label>
           </div>
         </section>
       </>)}

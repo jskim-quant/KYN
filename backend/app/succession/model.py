@@ -43,6 +43,7 @@ class AssetKind(str, Enum):
     COMMERCIAL = "commercial"
     HOME = "home"
     FINANCIAL = "financial"
+    BUSINESS = "business"
 
 
 REAL_ESTATE = {AssetKind.LAND, AssetKind.COMMERCIAL, AssetKind.HOME}
@@ -92,6 +93,34 @@ class Asset(Strict):
         return self.kind in REAL_ESTATE
 
 
+class Shareholder(Strict):
+    owner_id: str = Field(description="구성원 또는 다른 법인")
+    share: float = Field(gt=0, le=1)
+    acquisition_cost: int = Field(ge=0)
+    acquisition_year: int = Field(ge=1900, le=2100)
+
+
+class Corporation(Strict):
+    """이미 있는 가족법인. 부동산·사업·금융자산은 assets에서 소유자를 법인 id로 등록한다."""
+    id: str = Field(pattern=r"^[A-Za-z0-9_]{1,24}$")
+    name: str
+    founded_year: int = Field(ge=1900, le=2100)
+    shareholders: list[Shareholder] = Field(min_length=1, max_length=12)
+    cash: int = Field(0, ge=0)
+    paid_in: int = Field(10_000_000, gt=0, description="납입자본금")
+    past_net_income: list[int] = Field([0, 0, 0], min_length=3, max_length=3, description="최근 3년 순손익 (직전 연도부터)")
+    small_family: bool = Field(True, description="성실신고확인대상 소규모법인(부동산임대·투자 위주)이면 200억원 이하 20%")
+    sme: bool = Field(True, description="중소기업이면 최대주주 20% 할증을 적용하지 않는다")
+
+    @model_validator(mode="after")
+    def _shares(self):
+        if abs(sum(h.share for h in self.shareholders) - 1) > 1e-9:
+            raise ValueError(f"{self.name}: 지분 합계가 100%가 아니다")
+        if len({h.owner_id for h in self.shareholders}) != len(self.shareholders):
+            raise ValueError(f"{self.name}: 같은 주주가 두 번 등록됐다")
+        return self
+
+
 class PriorGift(Strict):
     donor_id: str
     donee_id: str
@@ -123,6 +152,8 @@ class Assumptions(Strict):
     portfolio_yield: float = Field(0.025, ge=0, le=0.3)
     corp_setup_cost: int = Field(5_000_000, ge=0)
     corp_annual_cost: int = Field(12_000_000, ge=0)
+    capital_change_cost: int = Field(3_000_000, ge=0, description="증자·감자 1회 비용 (평가·등기·자문)")
+    merger_cost: int = Field(30_000_000, ge=0, description="합병 1회 비용 (평가·공고·등기·자문)")
     family_loan_rate: float = Field(0.046, ge=0, le=0.3)
     bridge_ltv: float = Field(0.4, ge=0, le=0.8)
     partial_sale_discount: float = Field(0.10, ge=0, le=0.6, description="부동산 지분·일부만 제3자에게 팔 때의 할인")
@@ -130,10 +161,16 @@ class Assumptions(Strict):
     settle_at_horizon: bool = True
 
 
+def equity(corp_id: str) -> str:
+    """법인 지분을 가리키는 자산 id."""
+    return f"{corp_id}_EQ"
+
+
 class Family(Strict):
     name: str
     members: list[Member] = Field(min_length=1, max_length=12)
     assets: list[Asset] = Field(max_length=15)
+    corporations: list[Corporation] = Field([], max_length=6)
     prior_gifts: list[PriorGift] = Field([], max_length=60)
     family_loans: list[FamilyLoan] = Field([], max_length=20)
     assumptions: Assumptions = Assumptions()
@@ -144,15 +181,27 @@ class Family(Strict):
         ids = [m.id for m in self.members]
         if len(set(ids)) != len(ids):
             raise ValueError("구성원 id가 중복됐다")
-        known = set(ids)
+        cids = [c.id for c in self.corporations]
+        aids = [a.id for a in self.assets]
+        every = ids + cids + aids + [equity(c) for c in cids]
+        if len(set(every)) != len(every) or {"PF", "FC", "FC_EQ"} & set(ids + aids + cids):
+            raise ValueError("구성원·법인·자산 id가 겹치거나 예약어(PF, FC)를 썼다")
+        known, corps = set(ids), set(cids)
         refs = [m.spouse_id for m in self.members if m.spouse_id]
         refs += [p for m in self.members for p in m.parent_ids]
-        refs += [h.owner_id for a in self.assets for h in a.holdings]
         refs += [x for g in self.prior_gifts for x in (g.donor_id, g.donee_id)]
-        refs += [x for l in self.family_loans for x in (l.lender_id, l.borrower_id)]
+        refs += [x for l in self.family_loans for x in (l.lender_id,)]
         refs += list(self.assumptions.fixed_death_year)
         if set(refs) - known:
             raise ValueError(f"등록되지 않은 구성원 참조: {sorted(set(refs) - known)}")
+        refs = [h.owner_id for a in self.assets for h in a.holdings] + [l.borrower_id for l in self.family_loans]
+        refs += [h.owner_id for c in self.corporations for h in c.shareholders]
+        if set(refs) - known - corps:
+            raise ValueError(f"등록되지 않은 구성원·법인 참조: {sorted(set(refs) - known - corps)}")
+        for a in self.assets:
+            if a.kind == AssetKind.BUSINESS and (len(a.holdings) > 1 or a.holdings[0].owner_id not in corps):
+                raise ValueError(f"{a.name}: 사업은 법인 한 곳이 전부 소유해야 한다")
+        self.corp_order()
         by = {m.id: m for m in self.members}
         for m in self.members:
             if m.spouse_id and by[m.spouse_id].spouse_id != m.id:
@@ -160,6 +209,27 @@ class Family(Strict):
             if m.id in self.ancestors(m.id):
                 raise ValueError(f"{m.name}: 가족관계가 순환한다")
         return self
+
+    def corp_order(self) -> list[Corporation]:
+        """자회사부터 모회사 순서. 상호·순환출자는 거부한다."""
+        left, out = list(self.corporations), []
+        while left:
+            ready = [c for c in left if not any(h.owner_id == c.id for d in left for h in d.shareholders)]
+            if not ready:
+                raise ValueError("법인끼리 서로 소유하는 순환출자다")
+            out += ready
+            left = [c for c in left if c not in ready]
+        return out
+
+    def corp_nav(self) -> dict[str, float]:
+        """현재 시가 기준 법인별 순자산 (자회사 지분 포함)."""
+        nav: dict[str, float] = {}
+        for c in self.corp_order():
+            own = sum(a.market_value * h.share - h.loan - h.deposit
+                      for a in self.assets for h in a.holdings if h.owner_id == c.id)
+            sub = sum(nav[d.id] * h.share for d in self.corporations if d.id in nav for h in d.shareholders if h.owner_id == c.id)
+            nav[c.id] = max(own + sub + c.cash - sum(l.principal for l in self.family_loans if l.borrower_id == c.id), 0.0)
+        return nav
 
     def ancestors(self, mid: str) -> dict[str, int]:
         by, out, frontier, depth = {m.id: m for m in self.members}, {}, [mid], 0
@@ -199,7 +269,7 @@ class Family(Strict):
 
 
 ActionKind = Literal["gift_asset", "gift_cash", "sell", "related_sale", "exchange", "family_loan",
-                     "found_corp", "invest", "borrow"]
+                     "found_corp", "invest", "borrow", "capital_increase", "contribute", "capital_reduction", "merge"]
 
 
 class Trigger(Strict):
@@ -211,6 +281,13 @@ class Trigger(Strict):
 
 
 class Action(Strict):
+    """법인 거래의 당사자
+      found_corp        target=새 법인 id (없으면 FC), shares=출자자별 납입금
+      capital_increase  target=법인, source=대표 청약자, shares=청약자별 납입금, price_ratio=발행가/평가액
+      contribute        source의 자산을 target 법인에 현물출자하고 신주를 받는다. price_ratio는 위와 같다
+      capital_reduction target=법인, source=주식을 소각할 주주(법인 자신이면 전 주주 균등), price_ratio=대가/평가액
+      merge             source=소멸법인, target=존속법인, price_ratio=실제 합병비율/공정비율
+    법인 지분은 자산 id '법인id_EQ'로 가리킨다."""
     kind: ActionKind
     year: int = Field(ge=0, le=40, description="기준연도로부터의 연차")
     source: str
@@ -224,7 +301,8 @@ class Action(Strict):
     vendor_loan: bool = False
     loan_rate: Optional[float] = Field(None, ge=0, le=.3, description="가족 대여 이자율. None이면 기본 가정")
     other_asset_id: Optional[str] = None
-    shares: dict[str, int] = Field({}, description="법인 설립 시 구성원별 출자금")
+    shares: dict[str, int] = Field({}, description="설립·증자 때 출자자별 납입금. 출자자는 구성원이나 법인")
+    qualified: bool = Field(True, description="합병이 적격합병 요건을 갖춘다고 가정하는지. 1년 미만 법인은 자동으로 비적격")
     trigger: Optional[Trigger] = None
 
 

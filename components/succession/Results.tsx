@@ -1,7 +1,7 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Analysis, CorpResult, PlanRow, StoppingResult, Transaction } from '@/lib/succession/types';
-import { runCorporate, runStopping } from '@/lib/succession/api';
+import { getLawStatus, runCorporate, runStopping, type LawStatus } from '@/lib/succession/api';
 import { EOK, eok, KIND_LABEL, pct, RULE_STATUS, signed, TAX_LABEL } from '@/lib/succession/format';
 import { FanCompare, Ownership, TradeOff, TransactionGraph, type GraphEdge } from './charts';
 import s from './succession.module.css';
@@ -67,7 +67,7 @@ export function Summary({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
         <h2>가족 순자산 전망</h2>
         <p className={s.note}>기간 말에 남은 상속세를 정산하기 전 금액입니다.</p>
         {r.detail[plan.id] ? <FanCompare hold={r.detail[hold.id]} pick={r.detail[plan.id]} pickName="보고 있는 전략" />
-          : <p className={s.note}>이 전략의 연도별 전망은 저장하지 않았습니다. 목적별 전략을 고르면 볼 수 있습니다.</p>}
+          : <p className={s.note}>이 전략의 연도별 전망이 없습니다.</p>}
       </section>
 
       <section className={s.section}>
@@ -126,9 +126,17 @@ export function Compare({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
   );
 }
 
+/** 증자·감자·합병 행에 붙이는 한 줄 설명 */
+function dealNote(t: Transaction): string {
+  const gain = Math.abs(t.benefit ?? 0) > 1e6 ? ` · 주주 사이에 옮겨간 이익 ${eok(Math.abs(t.benefit!), 2)}` : '';
+  if (t.kind === 'merge') return `합병비율 1 : ${(t.price ?? 0).toFixed(3)} · ${(t.qualified ?? 0) > 0.5 ? '적격 가정' : '비적격'}${gain}`;
+  if (t.kind === 'capital_increase' || t.kind === 'capital_reduction') return `전체 주식 기준 단가 ${eok(t.price ?? 0)}${gain}`;
+  return t.kind === 'contribute' ? gain.replace(' · ', '') : '';
+}
+
 export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
   const d = r.detail[plan.id];
-  if (!d) return <section className={s.section}><p>거래 구조는 목적별 전략에서만 볼 수 있습니다. 요약에서 하나를 고르세요.</p></section>;
+  if (!d) return <section className={s.section}><p>이 전략의 거래 구조가 없습니다. 전략 비교에서 다른 전략을 고르세요.</p></section>;
   const shown = d.transactions;
   const first: Transaction[] = [];
   const keys = new Set<string>();
@@ -144,16 +152,14 @@ export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
   };
   const nodes = r.family.members.map((m) => ({ id: m.id, name: m.name, level: Math.max(depth(m.id), m.spouse_id ? depth(m.spouse_id) : 0) }));
   const edges: GraphEdge[] = first.map((t, i) => ({ from: t.from ?? 'OUT', to: t.to ?? 'OUT', label: KIND_LABEL[t.kind] ?? t.kind, order: i + 1 }));
-  const start = Object.fromEntries(r.family.assets.map((a) => [a.id, Object.fromEntries(a.holdings.map((h) => [h.owner_id, h.share]))]));
-  const after: Record<string, Record<string, number>> = JSON.parse(JSON.stringify(start));
-  for (const t of first) {
-    if (!t.asset || !t.fraction || !(t.kind in { gift_asset: 1, burdened_gift: 1, sell: 1, related_sale: 1, exchange: 1, contribution: 1 })) continue;
-    const a = (after[t.asset] ??= {});
-    if (t.kind === 'contribution') { a[t.from!] = t.fraction; continue; }
-    if (t.from) a[t.from] = Math.max(0, (a[t.from] ?? 0) - t.fraction);
-    if (t.to) a[t.to] = (a[t.to] ?? 0) + t.fraction;
-    if (t.from && a[t.from] < 1e-4) delete a[t.from];
-  }
+  const corps = r.family.corporations ?? [];
+  const start: Record<string, Record<string, number>> = Object.fromEntries([
+    ...r.family.assets.map((a) => [a.id, a.holdings] as const), ...corps.map((c) => [`${c.id}_EQ`, c.shareholders] as const),
+  ].map(([id, hs]) => [id, Object.fromEntries(hs.map((h) => [h.owner_id, h.share]))]));
+  const after = d.ownership_after;
+  const dividend = first.some((t) => (t.income_tax ?? 0) > 1);
+  const cols = ['real_estate', ...(corps.length ? ['business'] : []), 'financial', 'cash', ...(corps.length ? ['corporate_equity'] : []), 'loans', 'deposits', 'net_worth'];
+  const COL: Record<string, string> = { real_estate: '부동산', business: '사업', financial: '금융자산', cash: '현금', corporate_equity: '법인 지분', loans: '대출', deposits: '보증금', net_worth: '순자산' };
   return (
     <>
       <section className={s.section}>
@@ -161,10 +167,10 @@ export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
         {edges.length ? <TransactionGraph nodes={nodes} edges={edges} names={r.names} /> : <p>거래가 없는 전략입니다.</p>}
         {first.length > 0 && (
           <div className={s.scroll}><table className={s.table}>
-            <thead><tr><th>거래</th><th>연도</th><th>시가</th><th>넘긴 채무</th><th>증여세</th><th>양도세</th><th>취득세</th><th>실행 확률</th></tr></thead>
+            <thead><tr><th>거래</th><th>연도</th><th>시가</th><th>넘긴 채무</th><th>증여세</th><th>양도세</th><th>취득세</th>{dividend && <th>의제배당세</th>}<th>실행 확률</th></tr></thead>
             <tbody>{first.map((t, i) => (
-              <tr key={i}><td>{i + 1}. {r.names[t.from ?? ''] ?? '외부'} → {r.names[t.to ?? ''] ?? '외부'} {t.asset ? r.names[t.asset] : ''} {KIND_LABEL[t.kind]}</td>
-                <td>{t.year}</td><td>{eok(t.market_value ?? t.cash)}</td><td>{eok(t.kind === 'sell' || t.kind === 'borrow' ? 0 : t.debt ?? 0)}</td><td>{eok(t.gift_tax ?? 0, 2)}</td><td>{eok(t.cgt ?? 0, 2)}</td><td>{eok(t.acquisition_tax ?? 0, 2)}</td><td>{pct(t.probability)}</td></tr>))}</tbody></table></div>)}
+              <tr key={i}><td>{i + 1}. {r.names[t.from ?? ''] ?? '외부'} → {r.names[t.to ?? ''] ?? '외부'} {t.asset && !['merge', 'capital_increase', 'capital_reduction', 'contribution'].includes(t.kind) ? r.names[t.asset] : ''} {KIND_LABEL[t.kind]}{dealNote(t) && <div className={s.note}>{dealNote(t)}</div>}</td>
+                <td>{t.year}</td><td>{eok(t.market_value ?? t.cash)}</td><td>{eok(t.kind === 'sell' || t.kind === 'borrow' ? 0 : t.debt ?? 0)}</td><td>{eok(t.gift_tax ?? 0, 2)}</td><td>{eok(t.cgt ?? 0, 2)}</td><td>{eok(t.acquisition_tax ?? 0, 2)}</td>{dividend && <td>{eok(t.income_tax ?? 0, 2)}</td>}<td>{pct(t.probability)}</td></tr>))}</tbody></table></div>)}
       </section>
       <section className={s.section}>
         <h2>소유구조 변화</h2>
@@ -174,10 +180,10 @@ export function Structure({ r, plan }: { r: Analysis; plan: PlanRow }) {
         <h2>연결 재무상태표</h2>
         <p className={s.note}>가족끼리 빌려준 돈과 법인 지분은 합계에서 상계합니다.</p>
         <div className={s.scroll}><table className={s.table}>
-          <thead><tr><th>구성원</th><th>부동산</th><th>금융자산</th><th>현금</th><th>대출</th><th>보증금</th><th>순자산</th></tr></thead>
+          <thead><tr><th>{corps.length ? '구성원·법인' : '구성원'}</th>{cols.map((k) => <th key={k}>{COL[k]}</th>)}</tr></thead>
           <tbody>
-            {r.balance_sheet.members.map((m) => <tr key={String(m.id)}><td>{m.name}</td>{['real_estate', 'financial', 'cash', 'loans', 'deposits', 'net_worth'].map((k) => <td key={k}>{eok(Number(m[k]))}</td>)}</tr>)}
-            <tr><td><b>가족 합계</b></td>{['real_estate', 'financial', 'cash', 'loans', 'deposits', 'net_worth'].map((k) => <td key={k}><b>{eok(r.balance_sheet.consolidated[k])}</b></td>)}</tr>
+            {[...r.balance_sheet.members, ...r.balance_sheet.corporations].map((m) => <tr key={String(m.id)}><td>{String(m.name)}</td>{cols.map((k) => <td key={k}>{eok(Number(m[k] ?? 0))}</td>)}</tr>)}
+            <tr><td><b>가족 합계</b></td>{cols.map((k) => <td key={k}><b>{k === 'corporate_equity' ? '상계' : eok(r.balance_sheet.consolidated[k])}</b></td>)}</tr>
           </tbody></table></div>
       </section>
     </>
@@ -299,16 +305,32 @@ export function Corporate() {
   );
 }
 
+function LawApi() {
+  const [x, setX] = useState<LawStatus | null>(null);
+  useEffect(() => { getLawStatus().then(setX).catch(() => setX(null)); }, []);
+  if (!x) return null;
+  const hits = (x.report?.laws ?? []).flatMap((l) => [{ law: l.law, effective: l.effective, rules: l.rules }, ...l.upcoming.map((u) => ({ law: l.law, ...u }))]).filter((q) => q.rules.length);
+  return (
+    <div className={hits.length ? s.caution : s.note} style={{ marginTop: 12 }}>
+      {!x.configured ? '국가법령정보 API 인증값이 없어 법령 변경을 자동으로 확인하지 않습니다.'
+        : !x.report ? '국가법령정보 API 인증값은 있지만 아직 수집하지 않았습니다.'
+          : `국가법령정보 API로 ${x.report.checked_at.slice(0, 10)}에 ${x.report.laws.length}개 법령을 확인했습니다.${hits.length ? ' 아래 조문이 바뀌어 규칙을 다시 봐야 합니다.' : ' 규칙에 영향을 주는 변경은 없었습니다.'}`}
+      {hits.length > 0 && <ul className={s.list}>{hits.map((h) => <li key={h.law + h.effective}>{h.law} (시행 {h.effective}): {h.rules.join(', ')}</li>)}</ul>}
+    </div>
+  );
+}
+
 export function Evidence({ r }: { r: Analysis }) {
   return (
     <>
-      <section className={s.section}>
+      {r.input_warnings.length > 0 && <section className={s.section}>
         <h2>입력값에서 확인할 것</h2>
         <ul className={s.list}>{r.input_warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-      </section>
+      </section>}
       <section className={s.section}>
         <h2>적용한 세법</h2>
-        <p className={s.note}>법령 원문 대조와 세무사 검토를 마친 규칙은 아직 없습니다. 시행일이 다른 규칙은 거래 연도에 맞춰 적용합니다.</p>
+        <p className={s.note}>&lsquo;원문 대조&rsquo;는 법령 원문과 숫자를 맞춰 봤다는 뜻입니다. 세무사 검토를 마친 규칙은 아직 없습니다. 시행일이 다른 규칙은 거래 연도에 맞춰 적용합니다.</p>
+        <LawApi />
         <div className={s.scroll}><table className={s.table}>
           <thead><tr><th>법령</th><th style={{ textAlign: 'left' }}>조문</th><th>시행일</th><th>검증 상태</th><th>출처</th></tr></thead>
           <tbody>{r.rules.map((x) => (

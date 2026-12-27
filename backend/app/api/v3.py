@@ -19,7 +19,8 @@ from fastapi.responses import Response
 
 from app.succession import ENGINE_VERSION
 from app.succession.corporate import CorpInput, compare
-from app.succession.demo import GROWTH, demo_family
+from app.succession import law_connector
+from app.succession.demo import GROWTH, demo_corporate_family, demo_family
 from app.succession.model import Family
 from app.succession.report import build_pdf
 from app.succession.rulebook import RuleBook
@@ -79,8 +80,16 @@ def rules():
     return RuleBook(date.today()).citations()
 
 
+@router.get("/law-status")
+def law_status():
+    """법령 API 설정 여부와 마지막 수집 결과. 인증값은 내보내지 않는다."""
+    return law_connector.status()
+
+
 @router.get("/demo")
-def demo(growth: str = "base", building_loan: int = 500_000_000):
+def demo(growth: str = "base", building_loan: int = 500_000_000, kind: str = "family"):
+    if kind == "corporate":
+        return demo_corporate_family()
     if growth not in GROWTH:
         raise HTTPException(422, f"growth는 {sorted(GROWTH)} 중 하나여야 합니다")
     return demo_family(growth, building_loan)

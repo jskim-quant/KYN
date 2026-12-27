@@ -3,6 +3,8 @@
 소유권·부채·현금·세금은 모든 경로에서 따로 관리하고, 거래마다 다음 항등식을 확인한다.
     연결 순자산 변화 = -(세금 + 외부 거래비용)
 가족 간 대여금과 법인 지분은 연결 기준에서 상계되므로 순자산 계산식에 아예 들어가지 않는다.
+법인은 여러 개일 수 있고 서로 소유할 수 있다(순환출자 제외). 법인 지분은 법인마다 자산 한 줄이며 전체 주식이 1단위다.
+증자·감자·합병은 capital.py에 있다.
 
 연도 순서: 가격 갱신 -> 소득·비용·이자·보유/소득세 -> 예정 거래 -> 사망·상속 -> 유동성 해소.
 모든 거래는 그 연도까지 관측된 값만 사용한다.
@@ -16,10 +18,11 @@ from functools import cached_property
 import numpy as np
 
 from . import mortality, stochastic, tax
-from .model import Action, AssetKind, Family, Plan, PriceModel, REAL_ESTATE
+from .capital import CapitalMixin
+from .model import Action, AssetKind, Corporation, Family, Plan, PriceModel, REAL_ESTATE, equity
 from .rulebook import RuleBook
 
-CORP, EQUITY, PORTFOLIO = "FC", "FC_EQ", "PF"
+CORP, EQUITY, PORTFOLIO = "FC", "FC_EQ", "PF"  # 계획에서 새로 세우는 법인의 기본 id
 PENALTY_RATE = 0.08
 FAMILY_LOAN_AMORT = 0.10
 CORR_DEFAULT = {("re", "re"): .6, ("re", "fin"): .2, ("fin", "fin"): .7}
@@ -103,38 +106,34 @@ class Result:
     cash_mean: np.ndarray              # [t]
     ownership_end: dict[str, dict[str, float]]
     log: list[dict] = field(default_factory=list)
+    ownership_after: dict[str, dict[str, float]] = field(default_factory=dict)  # 마지막 계획 거래 직후
+    unsupported: dict[str, float] = field(default_factory=dict)  # 계산하지 못한 과세가 생긴 경로 비율
 
     @cached_property
     def tax_total(self) -> np.ndarray:
         return sum(self.tax_nominal.values())
 
 
-class Simulator:
+class Simulator(CapitalMixin):
     def __init__(self, fam: Family, market: Market, rules: RuleBook, check: bool = False,
                  collect_log: bool = False):
         self.fam, self.mk, self.rb, self.check, self.collect = fam, market, rules, check, collect_log
         self.a = fam.assumptions
         self.N, self.T = market.n, self.a.horizon
-        self.ids = [m.id for m in fam.members] + [CORP]
-        self.e = {k: i for i, k in enumerate(self.ids)}
-        self.nm = len(fam.members)
-        self.C = self.nm
-        self.aids = [x.id for x in fam.assets] + [PORTFOLIO, EQUITY]
-        self.x = {k: i for i, k in enumerate(self.aids)}
-        self.A = len(self.aids)
-        self.PF, self.EQ = self.A - 2, self.A - 1
-        self.kind = [x.kind for x in fam.assets] + [AssetKind.FINANCIAL, None]
-        self.re = np.array([k in REAL_ESTATE for k in self.kind])
-        self.mv0 = np.array([float(x.market_value) for x in fam.assets] + [1.0, 0.0])
-        self.tvr = np.array([(x.tax_value or x.market_value) / x.market_value for x in fam.assets] + [1.0, 1.0])
-        col = lambda f, pf: np.array([float(f(x)) for x in fam.assets] + [pf, 0.0])
+        self.nm, self.nk = len(fam.members), len(fam.assets) + 1
+        self.PF = self.nk - 1
+        self.e = {m.id: i for i, m in enumerate(fam.members)}
+        self.kind = [x.kind for x in fam.assets] + [AssetKind.FINANCIAL]
+        self.mv0 = np.array([float(x.market_value) for x in fam.assets] + [1.0])
+        self.tvr = np.array([(x.tax_value or x.market_value) / x.market_value for x in fam.assets] + [1.0])
+        col = lambda f, pf: np.array([float(f(x)) for x in fam.assets] + [pf])
         self.rent0, self.exp0 = col(lambda x: x.annual_rent, 0), col(lambda x: x.annual_expense, 0)
         self.hold0 = col(lambda x: x.annual_holding_tax or 0, 0)
         self.lrate = col(lambda x: x.loan_rate, 0)
         self.yld = col(lambda x: x.income_yield if x.kind == AssetKind.FINANCIAL else 0, self.a.portfolio_yield)
         self.sellc = col(lambda x: x.selling_cost, .003)
         self.disc = col(lambda x: x.forced_sale_discount, .0)
-        self.nbl = [x.non_business_land for x in fam.assets] + [False, False]
+        self.nbl = [x.non_business_land for x in fam.assets] + [False]
         self.age0 = np.array([self.a.base_year - m.birth_year for m in fam.members])
         self.kids = [[self.e[c.id] for c in fam.members if m.id in c.parent_ids] for m in fam.members]
         self.par = [[self.e[p] for p in m.parent_ids] for m in fam.members]
@@ -143,8 +142,32 @@ class Simulator:
         self.P = [rules.params(date(self.a.base_year + t, 12, 31)) for t in range(self.T + 1)]
 
     # ── 상태 ────────────────────────────────────────────────
+    def _layout(self, plan: Plan):
+        """이 계획에 나오는 법인까지 포함해 주체와 자산의 자리를 정한다."""
+        fam = self.fam
+        members = {m.id for m in fam.members}
+        self.corps: dict[str, Corporation | None] = {c.id: c for c in fam.corporations}
+        for a in plan.actions:
+            named = [a.target or CORP] if a.kind == "found_corp" else [a.source, a.target]
+            for i in [*named, *a.shares]:
+                if i and i not in members:
+                    self.corps.setdefault(i, None)
+        self.ids = [m.id for m in fam.members] + list(self.corps)
+        self.e = {k: i for i, k in enumerate(self.ids)}
+        self.aids = [x.id for x in fam.assets] + [PORTFOLIO] + [equity(c) for c in self.corps]
+        self.x = {k: i for i, k in enumerate(self.aids)}
+        self.E, self.A = len(self.ids), len(self.aids)
+        self.re = np.array([k in REAL_ESTATE for k in self.kind] + [False] * len(self.corps))
+        self.small = [c.small_family if c else True for c in self.corps.values()]
+        self.sme = [c.sme if c else True for c in self.corps.values()]
+
+    def eq(self, c: int) -> int:
+        """법인 주체 번호 -> 그 법인 지분의 자산 번호."""
+        return self.nk + c - self.nm
+
     def _reset(self, plan: Plan):
-        A, E, N = self.A, self.nm + 1, self.N
+        self._layout(plan)
+        A, E, N = self.A, self.E, self.N
         z = lambda *s: np.zeros((*s, N))
         self.plan, self.t = plan, 0
         self.units, self.basis, self.acq = z(A, E), z(A, E), z(A, E)
@@ -155,8 +178,10 @@ class Simulator:
         self.sched, self.repaid = z(), z()
         self.short_y = np.zeros(self.T + 1)
         self.alive = np.ones((E, N), bool)
-        self.corp_t = np.full(N, 10_000)
-        self.paid_in, self.earn, self.nol = z(), z(3), z()
+        self.corp_t = np.full((E, N), 10_000)
+        self.paid_in, self.earn, self.nol = z(E), z(E, 3), z(E)
+        self.fin_y, self.ti_y = z(self.nm), np.stack([np.full(N, float(m.taxable_income)) for m in self.fam.members])
+        self.unsupported: dict[str, np.ndarray] = {}
         self.inh_amt, self.inh_tax, self.inh_t = z(E), z(E), z(E) - 99
         self.tax_n: dict[str, np.ndarray] = {}
         self.tax_pv, self.cost, self.tax_year = z(), z(), np.zeros(self.T + 1)
@@ -174,6 +199,15 @@ class Simulator:
                 self.units[k, i], self.loan[k, i], self.dep[k, i] = h.share, h.loan, h.deposit
                 self.basis[k, i] = self.cbasis[k, i] = h.acquisition_cost / h.share
                 self.acq[k, i] = self.cacq[k, i] = h.acquisition_year - self.a.base_year
+        for c in self.fam.corporations:
+            i, a = self.e[c.id], self.x[equity(c.id)]
+            self.cash[i], self.paid_in[i], self.corp_t[i] = c.cash, c.paid_in, c.founded_year - self.a.base_year
+            self.earn[i] = np.array(c.past_net_income, float)[:, None]
+            for h in c.shareholders:
+                j = self.e[h.owner_id]
+                self.units[a, j] = h.share
+                self.basis[a, j] = self.cbasis[a, j] = h.acquisition_cost / h.share
+                self.acq[a, j] = self.cacq[a, j] = h.acquisition_year - self.a.base_year
         for l in self.fam.family_loans:
             self.il[self.e[l.lender_id], self.e[l.borrower_id]] += l.principal
         for g in sorted(self.fam.prior_gifts, key=lambda g: g.year):
@@ -185,29 +219,67 @@ class Simulator:
         return self.P[self.t]
 
     def mv(self, a: int) -> np.ndarray:
-        if a == self.EQ:
-            return np.maximum(self._corp_nav(False), 0)
+        if a >= self.nk:
+            return np.maximum(self._corp_nav(self.nm + a - self.nk, False), 0)
         return self.mv0[a] * self.mk.index[a, self.t]
 
     def tv(self, a: int) -> np.ndarray:
-        if a != self.EQ:
+        """세법상 평가액. 법인 지분은 최대주주 할증까지 포함한다."""
+        if a < self.nk:
             return self.mv(a) * self.tvr[a]
-        nav = self._corp_nav(True)
-        gross = sum(self.units[k, self.C] * self.tv(k) for k in range(self.EQ))
-        re = sum(self.units[k, self.C] * self.tv(k) for k in range(self.EQ) if self.re[k])
-        total = gross + np.maximum(self.cash[self.C], 0)
-        ratio = np.divide(re, total, out=np.zeros(self.N), where=total > 0)
-        e = (3 * self.earn[0] + 2 * self.earn[1] + self.earn[2]) / 6
-        return tax.share_tax_value(nav, e, ratio, self.t - self.corp_t, self.p)
+        c = self.nm + a - self.nk
+        return self._share_value(c) * (1 if self.sme[c - self.nm] else 1 + self.p["controlling_share_premium"]["rate"])
 
-    def _corp_nav(self, for_tax: bool) -> np.ndarray:
-        c, val = self.C, (self.tv if for_tax else self.mv)
-        gross = sum(self.units[k, c] * val(k) for k in range(self.EQ))
-        return (gross + self.cash[c] - self.loan[:, c].sum(0) - self.dep[:, c].sum(0)
-                + self.il[c].sum(0) - self.il[:, c].sum(0))
+    def _share_value(self, c: int) -> np.ndarray:
+        """비상장주식 보충적 평가액 (전체 주식, 할증 전)."""
+        held = [(k, self.units[k, c] * (self.tv(k) if k < self.nk else self._share_value(self.nm + k - self.nk)))
+                for k in range(self.A) if self.units[k, c].any()]
+        z = np.zeros(self.N)
+        gross = sum((v for _, v in held), z)
+        total = gross + np.maximum(self.cash[c], 0)
+        part = lambda f: np.divide(sum((v for k, v in held if f(k)), z), total, out=np.zeros(self.N), where=total > 0)
+        e = (3 * self.earn[c, 0] + 2 * self.earn[c, 1] + self.earn[c, 2]) / 6
+        return tax.share_tax_value(gross + self._net_other(c), e, part(lambda k: self.re[k]), self.t - self.corp_t[c],
+                                   self.p, part(lambda k: k >= self.nk))
+
+    def _net_other(self, c: int) -> np.ndarray:
+        return (self.cash[c] - self.loan[:, c].sum(0) - self.dep[:, c].sum(0) + self.il[c].sum(0) - self.il[:, c].sum(0))
+
+    def _corp_nav(self, c: int, for_tax: bool = False) -> np.ndarray:
+        val = self.tv if for_tax else self.mv
+        return sum((self.units[k, c] * val(k) for k in range(self.A) if self.units[k, c].any()), np.zeros(self.N)) + self._net_other(c)
+
+    def _running(self, c: int) -> np.ndarray:
+        return (self.corp_t[c] <= self.t) & self.alive[c]
+
+    def _owns(self, c: int, d: int) -> np.ndarray:
+        """법인 c가 법인 d의 주식을 직접 또는 자회사를 거쳐 가지고 있는 경로."""
+        hit = self.units[self.eq(d), c] > 1e-12
+        for x in range(self.nm, self.E):
+            via = self.units[self.eq(d), x] > 1e-12
+            if x not in (c, d) and via.any():
+                hit = hit | (via & self._owns(c, x))
+        return hit
+
+    def _corp_order(self) -> list[int]:
+        """자회사부터 모회사 순서."""
+        left, out = list(range(self.nm, self.E)), []
+        while left:
+            c = next(c for c in left if not any(self.units[self.eq(d), c].any() for d in left if d != c))
+            out.append(c)
+            left.remove(c)
+        return out
+
+    def _look_through(self) -> np.ndarray:
+        """[구성원, 법인] 직접 지분 + 다른 법인을 통한 간접 지분."""
+        own = np.zeros((self.nm, self.E, self.N))
+        for c in reversed(self._corp_order()):
+            u = self.units[self.eq(c)]
+            own[:, c] = u[:self.nm] + sum((u[d] * own[:, d] for d in range(self.nm, self.E) if u[d].any()), np.zeros(self.N))
+        return own
 
     def consolidated(self) -> np.ndarray:
-        gross = sum(self.units[k].sum(0) * self.mv(k) for k in range(self.EQ))
+        gross = sum(self.units[k].sum(0) * self.mv(k) for k in range(self.nk))
         return (gross + self.cash.sum(0) - self.loan.sum((0, 1)) - self.dep.sum((0, 1))
                 - self.due[:, self.t + 1:].sum((0, 1)))
 
@@ -250,7 +322,7 @@ class Simulator:
         new = old + q
         w = np.divide(q, new, out=np.zeros(self.N), where=new > 0)
         cb, ca = (self.cbasis[a, i].copy(), self.cacq[a, i].copy()) if carry else (basis, acq)
-        within = self.t - self.gift_t[a, i] < self.p["gift_carryover_basis"]["years"]
+        within = self.t - self.gift_t[a, i] < self._carry_years(a)
         if carry:
             cb, ca = np.where(within, cb, self.basis[a, i]), np.where(within, ca, self.acq[a, i])
         for arr, v in ((self.basis, basis), (self.acq, acq), (self.cbasis, cb), (self.cacq, ca)):
@@ -262,22 +334,32 @@ class Simulator:
         self.units[a, i] -= q
         self.units[a, j] = new
 
+    def _carry_years(self, a: int) -> int:
+        r = self.p["gift_carryover_basis"]
+        return r["years"] if a < self.nk else r.get("share_years", 0)
+
+    def _corp_tax(self, c: int, income: np.ndarray) -> np.ndarray:
+        return tax.corporate_tax(income, self.p, self.small[c - self.nm])
+
     def _cgt(self, a: int, i: int, q: np.ndarray, unit_price: np.ndarray, cost: np.ndarray | float = 0.0):
-        """i가 q 단위를 unit_price에 양도할 때의 양도세(법인은 법인세)."""
-        if a == self.EQ:
-            self.notes.add("비상장주식 양도세는 계산하지 않음")
-            return np.zeros(self.N)
-        if not self.re[a]:
-            return np.zeros(self.N)
-        if i == self.C:
+        """i가 q 단위를 unit_price에 양도할 때의 양도세(법인은 모든 자산에 법인세)."""
+        if i >= self.nm:
             gain = np.maximum(q * (unit_price - self.basis[a, i]) - cost, 0)
-            extra = self.p["non_business_land"]["corporate_surcharge"] * 1.1 if self.nbl[a] else 0
-            return tax.corporate_tax(gain, self.p) + gain * extra
-        f = lambda b, y: tax.capital_gains_tax(q * (unit_price - b) - cost, self.t - y, self.p,
-                                               land_non_business=self.nbl[a])
+            extra = self.p["non_business_land"]["corporate_surcharge"] * 1.1 if a < self.nk and self.nbl[a] else 0
+            return self._corp_tax(i, gain) + gain * extra
+        if a < self.nk and not self.re[a]:
+            return np.zeros(self.N)
+        if a >= self.nk:
+            f = lambda b, y: tax.share_transfer_tax(q * (unit_price - b) - cost, self.t - y, self.p, self.sme[a - self.nk])
+        else:
+            f = lambda b, y: tax.capital_gains_tax(q * (unit_price - b) - cost, self.t - y, self.p,
+                                                   land_non_business=self.nbl[a])
         normal = f(self.basis[a, i], self.acq[a, i])
-        within = self.t - self.gift_t[a, i] < self.p["gift_carryover_basis"]["years"]
+        within = self.t - self.gift_t[a, i] < self._carry_years(a)
         return np.where(within, np.maximum(normal, f(self.cbasis[a, i], self.cacq[a, i])), normal)
+
+    def _securities_tax(self, a: int, price: np.ndarray) -> np.ndarray:
+        return price * self.p["share_transfer"]["securities_tax"] if a >= self.nk else np.zeros(self.N)
 
     # ── 증여세 ──────────────────────────────────────────────
     def _gift_tax(self, d: int, r: int, amount: np.ndarray, t: int, record: bool) -> np.ndarray:
@@ -316,11 +398,10 @@ class Simulator:
         a, t, p = self.a, self.t, self.p
         infl, dr = (1 + a.inflation) ** t, self.mk.rate[t]
         idx, prev = self.mk.index[:, t], self.mk.index[:, t - 1]
-        C, E = self.C, self.nm + 1
-        nk = self.EQ
+        E, nk = self.E, self.nk
         rent = np.einsum("a,aen->en", (self.rent0 - self.exp0)[:nk] * infl, self.units[:nk])
         hold = np.einsum("a,an,aen->en", self.hold0[:nk], idx, self.units[:nk])
-        intr = sum(self.loan[k] * np.maximum(self.lrate[k] + dr, 0) for k in range(self.A))
+        intr = sum(self.loan[k] * np.maximum(self.lrate[k] + dr, 0) for k in range(nk))
         yld = np.einsum("a,an,aen->en", (self.yld * self.mv0)[:nk], prev, self.units[:nk])
         fin = np.maximum(self.cash, 0) * np.maximum(a.cash_yield + dr, 0) + yld
         charged = self.il * self.ilr[:, :, None]
@@ -328,30 +409,46 @@ class Simulator:
         penalty = np.maximum(-self.cash, 0) * PENALTY_RATE
         self._deemed_loan_gifts()
 
-        # 법인
-        size = sum(self.units[k, C] * self.mv(k) for k in range(nk)) + np.maximum(self.cash[C], 0)
-        live = (self.corp_t < t) & (size > 5e7)  # 자산이 사실상 없는 법인은 청산·휴면으로 보고 유지비를 멈춘다
-        admin = np.where(live, a.corp_annual_cost * infl, 0)
-        inc = rent[C] - hold[C] - intr[C] + fin[C] + fin_il[C] - pay_il[C] - admin - penalty[C]
-        usable = np.minimum(self.nol, np.maximum(inc, 0))
-        self.nol = self.nol - usable + np.maximum(-inc, 0)
-        ctax = tax.corporate_tax(inc - usable, p)
-        net = inc - ctax
-        div = np.clip(net * self.plan.dividend_payout, 0, np.maximum(self.cash[C] + net - a.cash_reserve, 0))
-        self.earn = np.stack([net, self.earn[0], self.earn[1]])
-        self._book("corporate", ctax)
-        self._book("holding", hold[C])
-        self.cash[C] += inc - ctax - div
-        self.cost = self.cost + admin + intr[C] + penalty[C]
+        # 법인: 자회사부터 결산해 배당을 모회사로 올린다
+        div_in, exempt, div_to = np.zeros((E, self.N)), np.zeros((E, self.N)), np.zeros((self.nm, self.N))
+        for c in self._corp_order():
+            size = sum((self.units[k, c] * self.mv(k) for k in range(self.A) if self.units[k, c].any()), np.zeros(self.N)) + np.maximum(self.cash[c], 0)
+            live = (self.corp_t[c] < t) & self.alive[c] & (size > 5e7)  # 자산이 사실상 없는 법인은 청산·휴면으로 보고 유지비를 멈춘다
+            admin = np.where(live, a.corp_annual_cost * infl, 0)
+            inc = rent[c] - hold[c] - intr[c] + fin[c] + fin_il[c] - pay_il[c] - admin - penalty[c] + div_in[c]
+            if exempt[c].any():  # 차입금 이자 중 주식 보유분만큼 익금불산입을 줄인다
+                held = sum((self.units[k, c] * self.mv(k) for k in range(nk, self.A)), np.zeros(self.N))
+                lost = (intr[c] + pay_il[c]) * np.divide(held, size, out=np.zeros(self.N), where=size > 0)
+                exempt[c] = np.maximum(exempt[c] - lost * np.divide(exempt[c], div_in[c], out=np.zeros(self.N), where=div_in[c] > 0), 0)
+            base = inc - exempt[c]
+            usable = np.minimum(self.nol[c], np.maximum(base, 0))
+            self.nol[c] += np.maximum(-base, 0) - usable
+            ctax = self._corp_tax(c, base - usable)
+            net = inc - ctax
+            div = np.clip(net * self.plan.dividend_payout, 0, np.maximum(self.cash[c] + net - a.cash_reserve, 0))
+            self.earn[c] = np.stack([net, self.earn[c, 0], self.earn[c, 1]])
+            self._book("corporate", ctax)
+            self._book("holding", hold[c])
+            self.cash[c] += net - div
+            self.cost = self.cost + admin + intr[c] + penalty[c]
+            for h in range(E):
+                u = self.units[self.eq(c), h]
+                if u.any() and div.any():
+                    if h < self.nm:
+                        div_to[h] += div * u
+                    else:
+                        div_in[h] += div * u
+                        exempt[h] += div * u * tax.dividend_exclusion(u, p)
 
         for i in range(self.nm):
             m = self.fam.members[i]
             on = self.alive[i]
-            f = fin[i] + fin_il[i] + div * self.units[self.EQ, i]
+            f = fin[i] + fin_il[i] + div_to[i]
             nr = np.maximum(rent[i] - hold[i] - intr[i], 0)
             ti = m.taxable_income * infl * on
             t_rent = tax.income_tax(ti + nr, p) - tax.income_tax(ti, p)
             t_fin = tax.financial_income_tax(f, ti + nr, p)
+            self.fin_y[i], self.ti_y[i] = f, ti + nr
             self._book("income", t_rent + t_fin)
             self._book("holding", hold[i])
             self.cost = self.cost + intr[i] + penalty[i]
@@ -379,8 +476,14 @@ class Simulator:
             self.loan[k] = np.maximum(self.loan[k], 0)
 
     def _liquidate(self, a: int, e: int, need: np.ndarray):
-        q = np.minimum(need / (self.mv(a) * (1 - self.sellc[a])), self.units[a, e])
+        unit = self.mv(a) * (1 - self.sellc[a])
+        q = np.minimum(need / unit, self.units[a, e])
+        if e >= self.nm:  # 매각차익 법인세만큼 더 팔아야 필요한 돈이 남는다
+            t = np.divide(self._cgt(a, e, q, self.mv(a), q * self.mv(a) * self.sellc[a]), q, out=np.zeros(self.N), where=q > 0)
+            q = np.minimum(need / np.maximum(unit - t, 1e-9), self.units[a, e])
         gross = q * self.mv(a)
+        if e >= self.nm:
+            self._pay_tax(e, "corporate", self._cgt(a, e, q, self.mv(a), gross * self.sellc[a]))
         self.units[a, e] -= q
         self.cash[e] += gross * (1 - self.sellc[a])
         self.cost = self.cost + gross * self.sellc[a]
@@ -390,21 +493,22 @@ class Simulator:
         gaps = np.maximum(f["fair_rate"] - self.ilr, 0)
         if not gaps.any():
             return
+        own = self._look_through() if self.E > self.nm else None
         for i in range(self.nm):
-            for j in range(self.nm):
-                gap = gaps[i, self.C if i == j else j]
-                if i != j:
-                    b = self.il[i, j] * gap
+            for j in range(self.E):
+                b = self.il[i, j] * gaps[i, j]
+                if i == j or not b.any():
+                    continue
+                if j < self.nm:
                     b = np.where(b >= f["threshold"], b, 0)
                     if b.any():
                         self._pay_tax(j, "gift", self._gift_tax(i, j, b, self.t, True))
-                elif self.il[i, self.C].any():
-                    for s in range(self.nm):
-                        if s != i:
-                            b = self.il[i, self.C] * gap * self.units[self.EQ, s]
-                            b = np.where(b >= sc["threshold"], b, 0)
-                            if b.any():
-                                self._pay_tax(s, "gift", self._gift_tax(i, s, b, self.t, True))
+                    continue
+                for s in range(self.nm):
+                    part = b * own[s, j] if s != i else np.zeros(self.N)
+                    part = np.where(part >= sc["threshold"], part, 0)
+                    if part.any():
+                        self._pay_tax(s, "gift", self._gift_tax(i, s, part, self.t, True))
 
     # ── 거래 ────────────────────────────────────────────────
     def _act(self, k: int, act: Action):
@@ -483,7 +587,7 @@ class Simulator:
         self.cash[d] -= top
         self.cash[r] += top
         basis = self.tv(a).copy()
-        self._move(a, d, r, q, basis, self.t, carry=bool(self.re[a]))
+        self._move(a, d, r, q, basis, self.t, carry=bool(self.re[a]) or a >= self.nk)
         self._shift_debt(a, d, r, loan, dep)
         self._pay_tax(d, "cgt", cgt)
         self._pay_tax(r, "acquisition", acq)
@@ -518,7 +622,7 @@ class Simulator:
         self.loan[a, i] -= loan
         self.dep[a, i] -= dep
         self.cash[i] += net
-        self._book("corporate" if i == self.C else "cgt", t)
+        self._book("corporate" if i >= self.nm else "cgt", t)
         self.cost = self.cost + cost
 
     def _do_sell(self, act: Action, i: int, mask):
@@ -533,16 +637,16 @@ class Simulator:
 
     def _do_related_sale(self, act: Action, s: int, mask):
         a, b = self.x[act.asset_id], self.e[act.target]
-        if b == self.C:
-            mask = mask & (self.corp_t <= self.t)
-        mask = mask & (self.units[a, s] > 1e-12)
+        if b >= self.nm:
+            mask = mask & self._running(b)
+        mask = mask & (self.units[a, s] > 1e-12) & self._may_hold(b, a)
         q, loan, dep = self._slice(a, s, act.fraction, mask)
         market = q * self.tv(a)
         price = market * act.price_ratio
         debt = loan + dep
         unfair = tax.is_unfair_price(market, price, self.p) & mask
-        deemed = tax.deemed_low_price_gift(market, price, self.p) * mask if b != self.C else np.zeros(self.N)
-        acq = self._acq_tax(a, 0 * price, np.where(unfair, market, price), self.mv(a), b == self.C)
+        deemed = tax.deemed_low_price_gift(market, price, self.p) * mask if b < self.nm else np.zeros(self.N)
+        acq = self._acq_tax(a, 0 * price, np.where(unfair, market, price), self.mv(a), b >= self.nm)
         due = price - debt
         afford = np.maximum(self.cash[b] - acq, 0)
         ok = mask & (due >= 0) & ((afford >= due) if not act.vendor_loan else (self.cash[b] >= acq))
@@ -557,7 +661,8 @@ class Simulator:
         self.cash[b] -= cash
         self.il[s, b] += due - cash
         self._set_rate(s, b, act)
-        self._pay_tax(s, "corporate" if s == self.C else "cgt", t)
+        self._pay_tax(s, "corporate" if s >= self.nm else "cgt", t)
+        self._pay_tax(s, "securities", self._securities_tax(a, price))
         self._pay_tax(b, "acquisition", acq)
         self._pay_tax(b, "gift", gtax, "gift")
         self._record("related_sale", s, b, a, ok, fraction=q, market_value=q * self.mv(a), tax_value=market,
@@ -575,8 +680,8 @@ class Simulator:
         f = np.divide(va, vb, out=np.ones(self.N), where=vb > va)
         qb, lb, db, vb = qb * f, lb * f, db * f, vb * f
         settle = np.maximum(va - vb, 0)
-        acq_s = self._acq_tax(b, 0 * va, qb * self.tv(b), self.mv(b), s == self.C)
-        acq_o = self._acq_tax(a, 0 * va, qa * self.tv(a), self.mv(a), o == self.C)
+        acq_s = self._acq_tax(b, 0 * va, qb * self.tv(b), self.mv(b), s >= self.nm)
+        acq_o = self._acq_tax(a, 0 * va, qa * self.tv(a), self.mv(a), o >= self.nm)
         ta, tb = self._cgt(a, s, qa, self.tv(a)), self._cgt(b, o, qb, self.tv(b))
         ok = mask & (va > 0) & (vb > 0) & (self.cash[o] >= settle + acq_o + tb) & (self.cash[s] + settle >= acq_s + ta)
         qa, la, da, qb, lb, db, settle, acq_s, acq_o, ta, tb = (
@@ -612,8 +717,8 @@ class Simulator:
 
     def _do_family_loan(self, act: Action, l: int, mask):
         b = self.e[act.target]
-        if b == self.C:
-            mask = mask & (self.corp_t <= self.t)
+        if b >= self.nm:
+            mask = mask & self._running(b)
         amt = np.minimum(act.amount, np.maximum(self.cash[l] - self.a.cash_reserve, 0)) * mask
         self.cash[l] -= amt
         self.cash[b] += amt
@@ -623,20 +728,23 @@ class Simulator:
         return amt > 0
 
     def _do_found_corp(self, act: Action, s: int, mask):
-        mask = mask & (self.corp_t > self.t)
+        c = self.e[act.target or CORP]
+        q, total = self.eq(c), sum(act.shares.values())
+        mask = mask & (self.corp_t[c] > self.t)
         for k, v in act.shares.items():
-            mask = mask & self.alive[self.e[k]] & (self.cash[self.e[k]] >= v)
-        total = sum(act.shares.values())
+            i = self.e[k]
+            mask = mask & self.alive[i] & (self.cash[i] >= v) & (i < self.nm or self._running(i))
         for k, v in act.shares.items():
             i = self.e[k]
             self.cash[i] -= v * mask
-            self.cash[self.C] += v * mask
-            self.units[self.EQ, i] += v / total * mask
-            self._record("contribution", i, self.C, self.EQ, mask, market_value=np.full(self.N, float(v)),
+            self.cash[c] += v * mask
+            self._move(q, c, i, v / total * mask, np.full(self.N, float(total)), self.t)
+            self._record("contribution", i, c, q, mask, market_value=np.full(self.N, float(v)),
                          cash=np.full(self.N, float(v)), fraction=np.full(self.N, v / total))
-        self.paid_in = self.paid_in + total * mask
-        self.corp_t = np.where(mask, self.t, self.corp_t)
-        self._spend(self.C, self.a.corp_setup_cost * mask)
+        self.units[q, c] = 0
+        self.paid_in[c] += total * mask
+        self.corp_t[c] = np.where(mask, self.t, self.corp_t[c])
+        self._spend(c, self.a.corp_setup_cost * mask)
         return mask
 
     def _do_invest(self, act: Action, i: int, mask):
@@ -651,7 +759,7 @@ class Simulator:
 
     # ── 상속 ────────────────────────────────────────────────
     def _heirs(self, d: int):
-        w = np.zeros((self.nm + 1, self.N))
+        w = np.zeros((self.E, self.N))
         for k in self.kids[d]:
             w[k] += self.alive[k]
             sub = self.kids[k]
@@ -682,7 +790,7 @@ class Simulator:
         own = [self.units[a, d] * tv[a] for a in range(self.A)]
         debts = self.loan[:, d].sum(0) + self.dep[:, d].sum(0) + self.il[:, d].sum(0) + self.due[d, self.t + 1:].sum(0)
         net = (sum(own) + self.cash[d] + self.il[d].sum(0) - debts) * mask
-        fin = (np.maximum(self.cash[d], 0) + sum(own[a] for a in range(self.EQ) if not self.re[a])
+        fin = (np.maximum(self.cash[d], 0) + sum(own[a] for a in range(self.nk) if not self.re[a])
                - self.loan[:, d].sum(0)) * mask
         pr = self.p["prior_gift_addback"]
         z = np.zeros(self.N)
@@ -725,7 +833,7 @@ class Simulator:
         part = np.minimum(np.divide(np.maximum(net, 0), self.inh_amt[d], out=np.zeros(self.N), where=self.inh_amt[d] > 0), 1)
         credit = np.minimum(self.inh_tax[d] * part * rate, r["tax"])
         itax = (r["tax"] - credit) * mask
-        re_val = sum((own[a] for a in range(self.EQ) if self.re[a]), z) * mask
+        re_val = sum((own[a] for a in range(self.nk) if self.re[a]), z) * mask
         acq = re_val * self.p["acquisition"]["inheritance"]
 
         cash, il_out, il_in, due = (self.cash[d] * mask, self.il[d] * mask, self.il[:, d] * mask, self.due[d] * mask)
@@ -757,7 +865,7 @@ class Simulator:
             if not prefix:
                 self._record("inheritance", d, h, None, got, market_value=np.maximum(net, 0) * s,
                              inheritance_tax=itax * s, acquisition_tax=acq * s)
-        for i in range(self.nm + 1):
+        for i in range(self.E):
             self.il[i, i] = 0
         if before:
             self._assert_invariant(before, "inheritance")
@@ -773,7 +881,7 @@ class Simulator:
         order = [self.PF] + [a for a in range(self.PF) if self.kind[a] == AssetKind.FINANCIAL]
         estate = [a for a in range(self.PF) if self.kind[a] == AssetKind.COMMERCIAL]
         estate += [a for a in range(self.PF) if self.kind[a] == AssetKind.LAND]
-        for e in range(self.nm + 1):
+        for e in range(self.E):
             for a in order:
                 self._cover(a, e)
             if self.plan.bridge_loan:
@@ -803,12 +911,15 @@ class Simulator:
         self._reset(plan)
         wealth = np.empty((self.T + 1, self.N))
         cash = np.empty(self.T + 1)
+        last = min(max((a.trigger.until if a.trigger else a.year for a in plan.actions), default=0), self.T)
         for t in range(self.T + 1):
             self.t = t
             if t:
                 self._flows()
             for k, act in enumerate(plan.actions):
                 self._act(k, act)
+            if t == last:
+                after = self._ownership()
             if t:
                 for d in sorted(range(self.nm), key=lambda i: -self.age0[i]):
                     dead = self.alive[d] & (self.mk.death[d] <= t)
@@ -817,31 +928,41 @@ class Simulator:
             self._resolve()
             wealth[t] = self.consolidated()
             cash[t] = self.cash.sum(0).mean()
-        ownership = {self.aids[a]: {self.ids[e]: float(self.units[a, e].mean()) for e in range(self.nm + 1)
-                                    if self.units[a, e].mean() > 1e-4} for a in range(self.A) if a != self.PF}
+        ownership = self._ownership()
         unresolved = np.maximum(-self.cash, 0).sum(0)
         repaid = float(self.repaid.mean() / self.sched.mean()) if self.sched.mean() > 1 else 1.0
         if self.a.settle_at_horizon:
             self._settle()
         return Result(plan, wealth, self.consolidated(), self.tax_n, self.tax_pv, self.tax_year, self.cost,
-                      self.short, self.forced, self.gap, unresolved, repaid, self.short_y, cash, ownership, self.log)
+                      self.short, self.forced, self.gap, unresolved, repaid, self.short_y, cash, ownership, self.log, after,
+                      {k: float(v.mean()) for k, v in self.unsupported.items() if v.any()})
+
+    def _ownership(self) -> dict[str, dict[str, float]]:
+        return {self.aids[a]: {self.ids[e]: float(self.units[a, e].mean()) for e in range(self.E)
+                               if self.units[a, e].mean() > 1e-4} for a in range(self.A) if a != self.PF}
 
     def _settle(self):
         """기간 말에 남은 세금을 확정한다. 생존자가 많다는 이유로 '보유'가 유리해 보이는 착시를 없앤다."""
-        C = self.C
-        live = self.corp_t <= self.t
-        if live.any():
-            gain = sum((np.maximum(self.units[a, C] * (self.mv(a) - self.basis[a, C]), 0)
-                        for a in range(self.PF) if self.re[a]), np.zeros(self.N))
-            extra = sum((np.maximum(self.units[a, C] * (self.mv(a) - self.basis[a, C]), 0)
-                         for a in range(self.PF) if self.nbl[a]), np.zeros(self.N))
-            ctax = tax.corporate_tax(gain, self.p) + extra * self.p["non_business_land"]["corporate_surcharge"] * 1.1
-            self._pay_tax(C, "settle_corporate", ctax * live)
-            profit = np.maximum(self._corp_nav(False) - self.paid_in, 0) * live
-            for i in range(self.nm):
-                self._pay_tax(i, "settle_corporate",
-                              tax.financial_income_tax(profit * self.units[self.EQ, i],
-                                                       np.full(self.N, float(self.fam.members[i].taxable_income)), self.p))
+        extra = np.zeros((self.E, self.N))  # 자회사 청산으로 모회사가 얻는 과세 대상 이익
+        for c in self._corp_order():
+            live = self._running(c)
+            if not live.any():
+                continue
+            gains = {a: np.maximum(self.units[a, c] * (self.mv(a) - self.basis[a, c]), 0)
+                     for a in range(self.nk) if self.units[a, c].any()}
+            z = np.zeros(self.N)
+            ctax = self._corp_tax(c, np.maximum(sum(gains.values(), z) + extra[c] - self.nol[c], 0))
+            ctax = ctax + sum((g for a, g in gains.items() if self.nbl[a]), z) * self.p["non_business_land"]["corporate_surcharge"] * 1.1
+            self._pay_tax(c, "settle_corporate", ctax * live)
+            q, nav = self.eq(c), np.maximum(self._corp_nav(c), 0)
+            for h in range(self.E):
+                u = self.units[q, h]
+                profit = np.maximum(u * (nav - self.basis[q, h]), 0) * live
+                if h >= self.nm:
+                    extra[h] += profit * (1 - tax.dividend_exclusion(u, self.p))
+                elif profit.any():
+                    self._pay_tax(h, "settle_corporate", tax.financial_income_tax(
+                        profit, np.full(self.N, float(self.fam.members[h].taxable_income)), self.p))
         order = [i for i in range(self.nm) if self.fam.generation(self.ids[i]) >= 1]
         for d in sorted(order, key=lambda i: -self.age0[i]):
             self._inherit(d, self.alive[d].copy(), "settle_")

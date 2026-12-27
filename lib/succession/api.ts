@@ -15,7 +15,12 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T>(path: string, body: unknown) =>
   call<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-export const getDemo = (growth: string) => call<Family>(`demo?growth=${growth}`);
+export const getDemo = (which: string) => call<Family>(which === 'corporate' ? 'demo?kind=corporate' : `demo?growth=${which}`);
+export interface LawStatus {
+  configured: boolean;
+  report: { checked_at: string; laws: { law: string; effective: string; rules: string[]; upcoming: { effective: string; rules: string[] }[] }[] } | null;
+}
+export const getLawStatus = () => call<LawStatus>('law-status');
 export const runStopping = (x: unknown) => post<StoppingResult>('stopping', x);
 export const runCorporate = (x: unknown) => post<CorpResult>('corporate', x);
 export const reportUrl = (job: string) => `/api/succession/jobs/${job}/report.pdf`;
