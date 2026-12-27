@@ -30,14 +30,14 @@ def test_calculated_answers_come_from_the_tax_engine():
 
 
 @pytest.mark.parametrize("q,status", [("상속세 20억 얼마", "need_info"), ("증여하면 세금 얼마나 나와", "need_info"), ("재단 세우면 절세되나요", "unsupported"), ("독일 증여세는 얼마", "unsupported"),
-                                      ("오늘 저녁 뭐 먹지", "need_law"), ("합병 취득세율", "need_law"), ("이 전략 추천 이유", "need_info")])
+                                      ("오늘 저녁 뭐 먹지", "need_law"), ("이 전략 추천 이유", "need_info")])
 def test_says_so_when_it_cannot_answer(q, status):
     a = ask(q)
     assert a["status"] == status and a["label"] == advisor.STATUS[status]
 
 
 @pytest.mark.parametrize("q,rule", [("증여 공제 한도 알려줘", "gift_deduction"), ("연부연납 몇 년까지 돼요", "installment"), ("무이자로 빌려줘도 되는 금액", "free_loan"), ("상속세 언제까지 신고해", "filing_deadlines"),
-                                    ("비상장주식은 어떻게 평가해", "unlisted_share_valuation"), ("부모님 모시고 살면 공제", "cohabiting_home"), ("회사를 물려줄 때 공제", "family_business"), ("종부세 토지 세율", "comprehensive_land")])
+                                    ("비상장주식은 어떻게 평가해", "unlisted_share_valuation"), ("부모님 모시고 살면 공제", "cohabiting_home"), ("회사를 물려줄 때 공제", "family_business"), ("종부세 토지 세율", "comprehensive_land"), ("합병 취득세율", "merger_acquisition")])
 def test_search_finds_the_right_rule(q, rule):
     assert ask(q)["evidence"][0]["rule_id"] == rule
 

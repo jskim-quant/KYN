@@ -81,13 +81,15 @@ npm run dev      # 화면과 계산 서버를 함께 켠다. http://localhost:30
 
 `Plan.actions`에서 법인 거래를 쓰는 법은 `model.Action`의 설명을 본다.
 
-## 법령 API 연결
+## 법령 원문 연결
 
-1. [open.law.go.kr](https://open.law.go.kr)에서 OPEN API를 신청하고, 마이페이지에 실행할 컴퓨터의 공인 IP를 등록한다. IP가 바뀌는 환경(GitHub Actions 등)에서는 인증에 실패한다.
-2. `backend/.env`에 `LAW_GO_KR_OC=인증값`을 적는다. 이 파일은 git에 올라가지 않는다.
-3. `cd backend && python -m app.succession.law_connector check`로 연결을 확인하고 `update`로 수집한다.
+법제처가 공개한 공식 서버(`https://www.law.go.kr/lawmcp`)에서 조문을 받는다. 인증키, 로그인, IP 등록이 필요 없다. 보내는 값은 법령 이름, 조문 번호, 날짜뿐이다.
 
-`update`는 현행과 시행 예정 조문을 저장하고, 바뀐 조문을 근거로 쓰는 규칙을 알려 준다. 규칙 값은 사람이 바꾼다.
+- `rules/law_text.json`: 규칙의 숫자를 맞춰 본 기준 원문. git에 올린다. `tests/succession/test_law_text.py`가 규칙의 숫자가 이 원문에 적혀 있는지 검사한다.
+- `snapshots/law_text.json`: 이 컴퓨터가 마지막으로 받은 원문. git에 올리지 않는다. `scripts/phone.sh`로 켜면 하루 한 번 새로 받는다.
+- 둘이 다르면 화면의 '근거와 한계'에 다시 봐야 하는 조문과 규칙이 나온다. 규칙 값은 사람이 바꾼다.
+
+직접 확인: `cd backend && python -m app.succession.law_connector check`, 새로 받기: `update`. 규칙을 고친 뒤에는 새 원문을 읽고 `snapshots/law_text.json`을 `rules/law_text.json`으로 복사한다.
 
 ## 세법 규칙을 바꿀 때
 

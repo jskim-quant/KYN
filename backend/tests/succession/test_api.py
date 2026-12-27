@@ -83,10 +83,9 @@ def test_corporate_demo_analysis():
     assert client.get(f"/v3/jobs/{r['job_id']}/report.pdf").content[:5] == b"%PDF-"
 
 
-def test_law_status_never_exposes_the_key(monkeypatch):
-    monkeypatch.setenv("LAW_GO_KR_OC", "secret-oc")
-    r = client.get("/v3/law-status")
-    assert r.json()["configured"] is True and "secret-oc" not in r.text
+def test_law_status_reports_the_checked_text():
+    r = client.get("/v3/law-status").json()
+    assert r["laws"] >= 17 and r["articles"] >= 97 and r["checked_at"]
 
 
 def test_snapshot_matches_hand_calculation():
