@@ -40,7 +40,7 @@ ACTIONS = [
     Action(kind="family_loan", year=5, source="GF", target=CORP, amount=3 * EOK),
     Action(kind="related_sale", year=6, source="GF", target=CORP, asset_id="BLDG", vendor_loan=True),
     Action(kind="invest", year=5, source=CORP),
-    Action(kind="related_sale", year=6, source="GF", target="P1", asset_id="LAND", fraction=.5, price_ratio=.7, vendor_loan=True),
+    Action(kind="related_sale", year=6, source="GF", target="P1", asset_id="LAND", fraction=.5, price_ratio=.7, vendor_loan=True, bank_loan=2 * EOK),
     Action(kind="exchange", year=7, source="GF", target="P1", asset_id="LAND", fraction=.5, other_asset_id="BLDG"),
 ]
 

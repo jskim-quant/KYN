@@ -81,7 +81,7 @@ describe('할 일과 기한', () => {
   it('여러 해로 나뉜 조건부 거래를 하나로 묶는다', () => {
     const t = (year: number, probability: number) => ({ kind: 'sell', year, from: 'G', to: null, asset: 'L', probability, rules: [], cgt: E, fraction: 0.35 });
     const out = tasks({ plan: { id: 'x', name: 'x', status: 'beneficial', findings: [], steps: [{ trigger: '가격이 오르면' }] }, transactions: [t(2027, 0.3), t(2028, 0.2)], names: { G: '조부', L: '토지' }, filing, progress: {} } as unknown as Selection);
-    expect(out).toHaveLength(1); expect(out[0].probability).toBeCloseTo(0.5); expect(out[0].title).toBe('조부 토지 35% 지분 매각');
+    expect(out).toHaveLength(1); expect(out[0].probability).toBeCloseTo(0.5); expect(out[0].title).toBe('조부 토지 매각 (공동소유자와 함께)');
   });
   it('받침에 맞는 조사를 붙인다', () => { expect([josa('조부', '이/가'), josa('아들', '이/가'), josa('손자1', '이/가')]).toEqual(['조부가', '아들이', '손자1이']); });
 });

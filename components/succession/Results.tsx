@@ -38,6 +38,8 @@ export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
         </section>
       )}
 
+      <Funding r={r} plan={plan} />
+
       {atDeath(plan.config).length > 0 && <section className={s.section}>
         <h2>상속 때는 이렇게 하는 것으로 계산했어요</h2>
         <ul className={s.list}>{atDeath(plan.config).map((q) => <li key={q.short}>{q.text}</li>)}</ul>
@@ -107,6 +109,31 @@ export function Compare({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
         </section>)}
     </>
   );
+}
+
+/** 가족끼리 사고팔 때 사는 사람이 돈을 어떻게 마련하는지 */
+function Funding({ r, plan }: { r: Analysis; plan: PlanRow }) {
+  const deals = (r.detail[plan.id]?.transactions ?? []).filter((t) => t.kind === 'related_sale' && t.probability > 0.005);
+  if (!deals.length) return null;
+  return (
+    <section className={s.section}>
+      <h2>사는 사람은 돈을 이렇게 마련해요</h2>
+      {deals.map((t, i) => {
+        const bank = t.bank_loan ?? 0, owe = t.family_loan ?? 0, took = t.debt ?? 0;
+        const rate = r.family.assets.find((a) => a.id === t.asset)?.loan_rate ?? 0.045;
+        return (
+          <div key={i} style={{ marginTop: 16 }}>
+            <h3>{r.names[t.to ?? '']}: {r.names[t.asset ?? '']} {t.fraction && t.fraction < 0.995 ? `${Math.round(t.fraction * 100)}% ` : ''}매매가 {won(t.price ?? 0)}</h3>
+            <ul className={s.list}>
+              <li>가진 현금 {won(Math.max(0, (t.cash ?? 0) + (t.acquisition_tax ?? 0) - bank))} (취득세 {won(t.acquisition_tax ?? 0)} 포함)</li>
+              <li>은행 대출 {won(bank)}{bank > 0 && `. 이자는 해마다 약 ${won(bank * rate)}`}</li>
+              <li>{r.names[t.from ?? '']}에게 나눠 갚을 돈 {won(owe)}{owe > 0 && `. 첫해 원금은 약 ${won(owe * 0.1)}`}</li>
+              {took > 1e6 && <li>함께 넘겨받는 대출과 보증금 {won(took)}</li>}
+            </ul>
+          </div>);
+      })}
+      <p className={s.note}>소득과 임대료로 갚지 못하는 경우가 많으면 방법에서 뺐어요. 은행 대출은 담보 가치의 {Math.round(((r.family.assumptions.bridge_ltv as number | undefined) ?? 0.4) * 100)}%까지로 가정했고, 은행 심사 결과는 달라질 수 있어요.</p>
+    </section>);
 }
 
 /** 증자·감자·합병 행에 붙이는 한 줄 설명 */

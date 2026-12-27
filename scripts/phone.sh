@@ -10,6 +10,16 @@ MODE="${1:-start}"
 # 이 폴더에서 켜 둔 예전 KYN만 끈다. 같은 컴퓨터의 다른 앱은 건드리지 않는다.
 # 끄지 않으면 새 버전이 다른 포트로 밀려나 예전 화면을 계속 보게 된다.
 HERE="$(pwd -P)"
+# 두 창에서 거의 동시에 켜면 서로 만든 화면을 지워 모양이 깨진다. 나중에 켠 쪽만 남긴다
+tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null || true); do tree "$c"; done; echo "$1"; }
+MARK="${TMPDIR:-/tmp}/kyn-$(printf '%s' "$HERE" | cksum | cut -d' ' -f1).pid"
+PREV="$(cat "$MARK" 2>/dev/null || true)"
+echo $$ > "$MARK"
+if [ -n "$PREV" ] && [ "$PREV" != "$$" ] && ps -p "$PREV" -o command= 2>/dev/null | grep -q "phone.sh"; then
+  echo "다른 창에서 켜 둔 KYN을 끄고 새로 켜요."
+  kill $(tree "$PREV") 2>/dev/null || true
+  sleep 2
+fi
 OLD="$(pgrep -f "$HERE/node_modules/.*next" 2>/dev/null || true)"
 if command -v lsof >/dev/null 2>&1; then
   for p in 3000 3001 3002 8000 8010 8011; do
@@ -52,9 +62,10 @@ fi
 "$VENV/bin/python" -m pip install -q --disable-pip-version-check -r backend/requirements.txt
 [ -d node_modules ] && [ node_modules -nt package-lock.json ] || { npm install --no-audit --no-fund; touch node_modules; }
 
+# 지난번에 만든 화면이 섞이지 않게 비운다. 내려받은 글꼴 등은 남긴다
+[ -d .next ] && find .next -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} +
 if [ "$MODE" = start ]; then
   echo "화면을 만들고 있어요. 1분쯤 걸려요."
-  rm -rf .next
   npx next build >/tmp/kyn-build.log 2>&1 || { tail -30 /tmp/kyn-build.log; exit 1; }
 fi
 

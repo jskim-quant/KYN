@@ -14,6 +14,7 @@ from itertools import permutations
 import numpy as np
 
 from .model import Action, AssetKind, Family, Plan, Trigger, equity
+from . import design
 from .rulebook import RuleBook
 from .simulate import CORP, Market, Result, Simulator, build_market
 from .substance import FUNDING_CODES, Finding, check_plan, check_result
@@ -101,6 +102,12 @@ def _owners(fam: Family):
                 yield a, h
 
 
+def whole_sale(a, year: int = 0) -> list[Action]:
+    """소유자 전원이 함께 부동산 전부를 남에게 파는 거래."""
+    return [Action(kind="sell", year=year, source=h.owner_id, asset_id=a.id) for h in a.holdings] + [
+        Action(kind="invest", year=year, source=h.owner_id) for h in a.holdings]
+
+
 def _stakes(fam: Family):
     """(법인, 구성원 주주, 지분의 시가 순자산)"""
     people, nav = {m.id for m in fam.members}, fam.corp_nav()
@@ -147,10 +154,16 @@ def generate_atoms(fam: Family) -> list[list[Action]]:
                 atoms.append([Action(kind="gift_asset", year=0, source=h.owner_id, target=m.id, asset_id=a.id,
                                      fraction=1, assume_debt=True)])
         if a.kind != AssetKind.HOME and not a.no_sale:
-            for y in years:
-                for f in (.15, .35, .6, 1.0):
-                    atoms.append([Action(kind="sell", year=y, source=h.owner_id, asset_id=a.id, fraction=f),
-                                  Action(kind="invest", year=y, source=h.owner_id)])
+            if h is a.holdings[0]:  # 남에게는 통째로만 판다. 공동소유면 함께 판다
+                atoms += [whole_sale(a, y) for y in years]
+            for m, (rel, gap) in _donees(fam, h.owner_id):
+                if rel != "lineal_ascendant":
+                    continue
+                for v in {min(1.0, round(x / value, 3)) for x in (3 * EOK, 6 * EOK, 12 * EOK)}:
+                    for ratio in (1.0, .75):  # 저가 양수도는 차액 과세 기준(제35조) 안쪽도 함께 본다
+                        atoms.append([Action(kind="related_sale", year=0, source=h.owner_id, target=m.id, asset_id=a.id, fraction=v,
+                                             price_ratio=ratio, vendor_loan=True, bank_loan=int(value * v)),
+                                      Action(kind="invest", year=0, source=h.owner_id)])
     d0 = _elder(fam)
     young = _next(fam, d0, 2) or _next(fam, d0, 1)
     if young:
@@ -234,9 +247,9 @@ def template_plans(fam: Family) -> list[Plan]:
             add("S08", "부담부증여 (자녀)", [Action(kind="gift_asset", year=0, source=x.owner_id, target=k, asset_id=a.id,
                                               assume_debt=True, donor_pays_tax=True) for a, x in debt])
         add("S09", "가족 간 2억 무이자 대여 (이익 연 1천만원 미만)", [
-            Action(kind="sell", year=0, source=d, asset_id=main.id, fraction=frac(6 * EOK)),
+            Action(kind="borrow", year=0, source=d, asset_id=main.id, amount=int(2.5 * EOK)),
             Action(kind="family_loan", year=0, source=d, target=k, amount=int(2 * EOK), loan_rate=0),
-            Action(kind="invest", year=0, source=k), Action(kind="invest", year=0, source=d)] if not main.no_sale else [])
+            Action(kind="invest", year=0, source=k)] if val * .4 > h.loan + h.deposit + 2.5 * EOK else [])
         ex = [(a, x) for a, x in _owners(fam) if x.owner_id in kids and a.id != main.id and a.is_real_estate
               and a.kind != AssetKind.HOME and not a.no_transfer]
         if ex:
@@ -249,9 +262,17 @@ def template_plans(fam: Family) -> list[Plan]:
         add("S07", "손자녀 4억 상당 세대생략 증여", [g(grand[0], 4 * EOK, donor_pays_tax=True)])
         if len(grand) > 1:
             add("S07b", "손자녀 전원 4억씩 세대생략 증여", [g(x, 4 * EOK, donor_pays_tax=True) for x in grand])
-    if not main.no_sale:
-        sale = [Action(kind="sell", year=0, source=d, asset_id=main.id, fraction=.5), Action(kind="invest", year=0, source=d)]
-        add("S10", f"{main.name} 절반 매각 후 현금 증여·투자", sale[:1] + [
+    for a, x in re:  # 자녀가 현금·은행 대출·부모에게 진 빚으로 지분을 산다
+        if kids and not a.no_sale:
+            v = a.market_value * x.share
+            add("X02", f"{a.name} 일부를 자녀에게 매매 (대출과 분할 상환)", [Action(kind="related_sale", year=0, source=d, target=kids[0], asset_id=a.id,
+                fraction=min(1.0, round(6 * EOK / v, 3)), vendor_loan=True, bank_loan=int(v)), Action(kind="invest", year=0, source=d)])
+            break
+    alone = [(a, x) for a, x in re if not a.no_sale and x.share == 1]
+    if alone:
+        main = alone[0][0]
+        sale = [Action(kind="sell", year=0, source=d, asset_id=main.id), Action(kind="invest", year=0, source=d)]
+        add("S10", f"{main.name} 매각 후 현금 증여·투자", sale[:1] + [
             Action(kind="gift_cash", year=0, source=d, target=x, amount=int(1.5 * EOK)) for x in kids + grand] + sale[1:])
         heirs = grand or kids
         if heirs:
@@ -271,19 +292,21 @@ def template_plans(fam: Family) -> list[Plan]:
                     *[Action(kind="invest", year=0, source=x) for x in ("HC", "IC", d)]])
             rent = [(a, x) for a, x in _owners(fam) if a.kind == AssetKind.COMMERCIAL and not a.no_transfer and not a.no_sale
                     and fam.generation(x.owner_id) >= 1]
+            rent = [(a, x) for a, x in rent if a.id != main.id]
             if rent:
                 a0 = rent[0][0]
                 own = [x for a, x in rent if a.id == a0.id]
                 add("S11b", f"법인이 {a0.name} 매수 (대금 대여)", [*head,
-                    Action(kind="sell", year=0, source=d, asset_id=main.id, fraction=.15),
+                    Action(kind="sell", year=0, source=d, asset_id=main.id),
                     Action(kind="family_loan", year=0, source=d, target=CORP, amount=int(a0.market_value * .06)),
                     *[Action(kind="related_sale", year=0, source=x.owner_id, target=CORP, asset_id=a0.id, vendor_loan=True, loan_rate=.02, amount=1) for x in own]])
         if grand and kids:
-            add("S13", "일부 매각 + 손자녀 증여 + 대여", [
-                Action(kind="sell", year=0, source=d, asset_id=main.id, fraction=.4),
+            add("S13", f"{main.name} 매각 + 손자녀 증여 + 대여", [
+                Action(kind="sell", year=0, source=d, asset_id=main.id),
                 *[Action(kind="gift_cash", year=0, source=d, target=x, amount=int(2 * EOK)) for x in grand],
                 Action(kind="family_loan", year=0, source=d, target=kids[0], amount=int(2 * EOK), loan_rate=0),
                 Action(kind="invest", year=0, source=kids[0]), Action(kind="invest", year=0, source=d)])
+    main = re[0][0]
     to = (grand or kids or [None])[0]
     if to:
         for op, ratio, label in (("<=", 1.0, "가격 하락 시"), (">=", 1.2, "20% 상승 시")):
@@ -335,6 +358,7 @@ class Optimizer:
         self.search_mk = build_market(fam, settings.search_paths, settings.seed)
         self.mk = build_market(fam, settings.paths, settings.seed + 1)
         self.evaluations = 0
+        self.base = {}
         self.pruned: dict[str, int] = {}
 
     def _simulate(self, plan: Plan, mk: Market) -> Result:
@@ -370,7 +394,7 @@ class Optimizer:
         cfgs = [dict(spouse_share=s, bridge_loan=b) for s in ("legal", "deduction_max", "none") for b in (False, True)]
         scored = [x for c in cfgs if (x := self._score(Plan(id="c", name="c", **c), bench))]
         cfg = max(scored, key=lambda x: x["utility"])["plan"]
-        base = dict(spouse_share=cfg.spouse_share, bridge_loan=cfg.bridge_loan)
+        base = self.base = dict(spouse_share=cfg.spouse_share, bridge_loan=cfg.bridge_loan)
         singles = [(a, x) for a in generate_atoms(self.fam)
                    if (x := self._score(Plan(id="s", name="s", actions=order(a), **base), bench, True))]
 
@@ -435,11 +459,11 @@ class Optimizer:
                 continue
             tries = [(Action(kind="borrow", year=first, source=h.owner_id, asset_id=a.id, amount=int(x * EOK)),
                       f"{names[h.owner_id]} {a.name} 담보대출 {x}억") for x in (1, 2, 4)]
-            if not a.no_sale and not a.no_transfer:
-                tries += [(Action(kind="sell", year=first, source=h.owner_id, asset_id=a.id, fraction=f),
-                           f"{names[h.owner_id]} {a.name} {f * 100:.0f}% 매각") for f in (.1, .2, .35)]
-            for act, text in tries:
-                p = plan.model_copy(update={"actions": order([act, *plan.actions]), "name": f"{plan.name} [재원: {text}]"})
+            tries = [([act], text) for act, text in tries]
+            if not a.no_sale and not a.no_transfer and h is a.holdings[0] and a.id not in {x.asset_id for x in plan.actions}:
+                tries.append((whole_sale(a, first), f"{a.name} 매각"))
+            for acts, text in tries:
+                p = plan.model_copy(update={"actions": order([*acts, *(x for x in plan.actions if x not in acts)]), "name": f"{plan.name} [재원: {text}]"})
                 x = self._score(p, bench)
                 if x and (best is None or x["utility"] > best["utility"]):
                     best = x
@@ -457,6 +481,9 @@ class Optimizer:
         small = self._simulate(Plan(id="B", name="B"), self.search_mk)
         plans = [self.fund(p, small) for p in template_plans(self.fam)] + list(extra) + self.search()
         ev = [self.evaluate(p, bench) for p in plans]
+        elder = _elder(self.fam)
+        rows, info = design.compare(self, bench, small, elder, _next(self.fam, elder, 1), _next(self.fam, elder, 2))
+        ev += [s.evaluated for s in rows]
         ok = [e for e in ev if not e.rejected]
         hold = next(e for e in ok if e.plan.code == "S01")
         nw0 = hold.result.wealth[0].mean()
@@ -483,9 +510,12 @@ class Optimizer:
             "personal_only": pick([e for e in ok if not corp(e) and e is not hold], lambda e: e.metrics["utility"]),
             "conditional": pick([e for e in ok if cond(e)], lambda e: e.metrics["utility"]),
         }
+        ok_worth = {e.plan.id: worth_it(e) for e in ok}
+        rules = self.rules.params(date(self.fam.assumptions.base_year, 12, 31))
+        corporate = design.report(rows, info, slots["personal_only"], hold, ok_worth, nw0, rules, self.fam.assumptions.corp_annual_cost)
         front = pareto([e for e in ok])
         return {"benchmark": hold, "evaluated": ev, "slots": slots, "pareto": front,
-                "worth_it": {e.plan.id: worth_it(e) for e in ok}, "stage1_limit": limit,
+                "corporate": corporate, "worth_it": ok_worth, "stage1_limit": limit,
                 "evaluations": self.evaluations, "pruned": self.pruned}
 
     def order_sensitivity(self, plan: Plan) -> list[dict]:
@@ -560,7 +590,7 @@ def corp_names(fam: Family, plans: list[Plan] = ()) -> dict[str, str]:
     for p in plans:
         for a in p.actions:
             if a.kind == "found_corp":
-                n.setdefault(a.target or CORP, NEW_CORPS.get(a.target or CORP, f"신설법인 {a.target}"))
+                n.setdefault(a.target or CORP, NEW_CORPS.get(a.target or CORP, a.target))
     n.setdefault(CORP, NEW_CORPS[CORP])
     return n | {equity(k): f"{v} 주식" for k, v in n.items()}
 
@@ -579,9 +609,11 @@ def label(fam: Family, a: Action) -> str:
         return f"{names.get(a.target, a.target)} 감자: {who} 주식 {a.fraction * 100:.0f}% 소각{at}"
     if a.kind == "merge":
         return f"{'적격' if a.qualified else '비적격'}합병: {names.get(a.source, a.source)} → {names.get(a.target, a.target)}{'' if a.price_ratio == 1 else f' (공정비율의 {a.price_ratio * 100:.0f}%)'}"
-    what = f"{asset.get(a.asset_id, '')} 보유분의 {a.fraction * 100:.0f}% " if a.asset_id else f"{a.amount / EOK:.1f}억 " if a.amount else ""
+    what = f"{asset.get(a.asset_id, '')} {'' if a.fraction == 1 else f'보유분의 {a.fraction * 100:.0f}% '}" if a.asset_id else f"{a.amount / EOK:.1f}억 " if a.amount else ""
     if a.kind == "invest":
         return f"{names.get(a.source, a.source)} 남은 현금을 금융자산에 투자"
+    if a.kind == "related_sale":
+        what += f"(시가의 {a.price_ratio * 100:.0f}%) " if a.price_ratio != 1 else ""
     who = names.get(a.source, a.source) + (f"→{names.get(a.target, a.target)}" if a.target else "")
     return f"{who} {what}{VERB[a.kind]}"
 

@@ -301,6 +301,7 @@ class Action(Strict):
     donor_pays_tax: bool = False
     price_ratio: float = Field(1.0, gt=0, le=2)
     vendor_loan: bool = False
+    bank_loan: int = Field(0, ge=0, description="가족매매 매수자가 산 부동산을 담보로 은행에서 빌리는 최대 금액. 담보 한도와 필요한 만큼만 빌린다")
     loan_rate: Optional[float] = Field(None, ge=0, le=.3, description="가족 대여 이자율. None이면 기본 가정")
     other_asset_id: Optional[str] = None
     shares: dict[str, int] = Field({}, description="설립·증자 때 출자자별 납입금. 출자자는 구성원이나 법인")

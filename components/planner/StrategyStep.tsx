@@ -11,6 +11,7 @@ import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/comp
 import r from '@/components/succession/succession.module.css';
 import GenerationMap, { generationTotals } from './GenerationMap';
 import { Num } from './FamilyStep';
+import CorporateDesign from './CorporateDesign';
 import { Running } from './Finder';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
@@ -70,11 +71,11 @@ export default function StrategyStep() {
         <section className={s.section}>
           <h2>무엇이 가장 중요하세요?</h2>
           <div className={s.options} ref={cards}>
-            {res.recommendations.filter((x) => x.plan_id).map((x) => {
+            {res.recommendations.filter((x, i, xs) => x.plan_id && xs.findIndex((y) => y.plan_id === x.plan_id) === i).map((x) => {
               const q = res.plans.find((y) => y.id === x.plan_id)!;
               return (
                 <button key={x.slot} type="button" className={s.option} aria-pressed={q.id === plan.id} onClick={() => p.look(q.id)}>
-                  <span>{GOAL[x.title] ?? x.title}</span><b>{call(q)}</b>
+                  <span>{res.recommendations.filter((y) => y.plan_id === x.plan_id).map((y) => GOAL[y.title] ?? y.title).join(', ')}</span><b>{call(q)}</b>
                   <em>{q.id === res.benchmark_id ? '더 나은 방법이 없어요' : q.status === 'beneficial' ? <>세금 <strong>{signed(q.metrics.tax_vs_hold)}</strong> 순자산 <strong>{signed(q.metrics.wealth_vs_hold)}</strong></> : '추천하지 않아요'}</em>
                 </button>);
             })}
@@ -90,6 +91,8 @@ export default function StrategyStep() {
           <GenerationMap family={res.family} worth={after && then ? then : now} scale={scale} />
           <p className={s.note}>{then ? '오늘 가격으로 거래만 마쳤을 때예요. 상속은 넣지 않았어요.' : '가격 조건이 붙은 전략이라 실행 후 모습은 미리 알 수 없어요.'}</p>
         </section>
+
+        <CorporateDesign r={res} onPick={pick} />
 
         <div className={s.tabs} role="tablist">{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
         <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>

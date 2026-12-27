@@ -44,9 +44,12 @@ export function planName(p: PlanRow, detail: Record<string, Detail>, names: Reco
   const n = (id: string | null) => (id ? names[id] ?? id : '외부');
   const say: Record<string, [string, string[]]> = {};
   const add = (key: string, text: string, who?: string) => { const x = (say[key] ??= [text, []]); if (who && !x[1].includes(who)) x[1].push(who); };
-  for (const t of detail[p.id]?.transactions ?? []) {
+  const deals = detail[p.id]?.transactions ?? [];
+  for (const t of deals) {
     if (t.probability <= 0.005) continue;
-    const part = t.fraction && t.fraction < 0.995 ? ` ${Math.round(t.fraction * 100)}%` : '';
+    // 공동소유자가 함께 팔면 한 번의 매각이다
+    const f = t.kind === 'sell' ? deals.filter((x) => x.kind === 'sell' && x.asset === t.asset && x.year === t.year).reduce((q, x) => q + (x.fraction ?? 0), 0) : t.fraction;
+    const part = f && f < 0.995 ? ` ${Math.round(f * 100)}%` : '';
     const what = `${t.asset ? names[t.asset] ?? '' : ''}${part}`;
     switch (t.kind) {
       case 'sell': add(`s${t.asset}`, `${what} 팔기`); break;
@@ -54,7 +57,7 @@ export function planName(p: PlanRow, detail: Record<string, Detail>, names: Reco
       case 'gift_cash': add('c', '현금 증여', n(t.to)); break;
       case 'related_sale': add(`r${what}`, `${what} 팔기`, n(t.to)); break;
       case 'family_loan': add('l', '빌려주기', n(t.to)); break;
-      case 'contribution': add('f', '가족법인 세우기'); break;
+      case 'contribution': add(`f${t.to}`, `${n(t.to)} 세우기`); break;
       case 'capital_increase': add('i', '법인 증자'); break;
       case 'contribute': add('k', '법인에 현물출자'); break;
       case 'capital_reduction': add('d', '법인 주식 소각'); break;

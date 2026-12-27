@@ -177,6 +177,7 @@ class Simulator(CapitalMixin):
         self.il, self.due = z(E, E), z(E, self.T + 14)
         self.ilr = np.full((E, E), self.a.family_loan_rate)
         self.sched, self.repaid = z(), z()
+        self.pay_y = np.zeros((self.T + 1, 2))
         self.short_y = np.zeros(self.T + 1)
         self.alive = np.ones((E, N), bool)
         self.corp_t = np.full((E, N), 10_000)
@@ -465,10 +466,11 @@ class Simulator(CapitalMixin):
             owed = self.il[:, e].sum(0)
             if owed.any():
                 plan = owed * FAMILY_LOAN_AMORT
-                lack = np.maximum(plan - np.maximum(self.cash[e] - a.cash_reserve, 0), 0)
+                lack = np.maximum(plan + a.cash_reserve - self.cash[e], 0)  # 예비비를 채우고도 원금을 낼 만큼 금융자산을 판다
                 self._liquidate(self.PF, e, lack)
                 pay = np.minimum(plan, np.maximum(self.cash[e] - a.cash_reserve, 0))
                 self.sched, self.repaid = self.sched + plan, self.repaid + pay
+                self.pay_y[t] += plan.mean(), pay.mean()
                 share = np.divide(self.il[:, e], owed, out=np.zeros((E, self.N)), where=owed > 0)
                 self.il[:, e] -= share * pay
                 self.cash += share * pay
@@ -649,17 +651,21 @@ class Simulator(CapitalMixin):
         deemed = tax.deemed_low_price_gift(market, price, self.p) * mask if b < self.nm else np.zeros(self.N)
         acq = self._acq_tax(a, 0 * price, np.where(unfair, market, price), self.mv(a), b >= self.nm)
         due = price - debt
-        afford = np.maximum(self.cash[b] - acq, 0)
-        ok = mask & (due >= 0) & ((afford >= due) if not act.vendor_loan else (self.cash[b] >= acq))
-        q, loan, dep, market, price, due, deemed, acq = (v * ok for v in (q, loan, dep, market, price, due, deemed, acq))
+        own = self.cash[b].copy()
+        room = np.maximum(q * self.mv(a) * self.a.bridge_ltv - debt, 0) if self.re[a] else 0
+        bank = np.minimum(np.minimum(act.bank_loan, room), np.maximum(due + acq + self.a.cash_reserve - own, 0)) * mask
+        afford = np.maximum(own + bank - acq, 0)
+        ok = mask & (due >= 0) & ((afford >= due) if not act.vendor_loan else (own + bank >= acq))
+        q, loan, dep, market, price, due, deemed, acq, bank = (v * ok for v in (q, loan, dep, market, price, due, deemed, acq, bank))
         cash = np.minimum(due, np.minimum(afford, act.amount) if act.vendor_loan and act.amount else afford)
         t = self._cgt(a, s, q, np.where(unfair, self.tv(a), self.tv(a) * act.price_ratio))
         gtax = self._gift_tax(s, b, deemed, self.t, True) if deemed.any() else np.zeros(self.N)
         unit = np.divide(price + deemed, q, out=np.zeros(self.N), where=q > 0)
         self._move(a, s, b, q, unit, self.t)
         self._shift_debt(a, s, b, loan, dep)
+        self.loan[a, b] += bank
         self.cash[s] += cash
-        self.cash[b] -= cash
+        self.cash[b] += bank - cash
         self.il[s, b] += due - cash
         self._set_rate(s, b, act)
         self._pay_tax(s, "corporate" if s >= self.nm else "cgt", t)
@@ -667,7 +673,7 @@ class Simulator(CapitalMixin):
         self._pay_tax(b, "acquisition", acq)
         self._pay_tax(b, "gift", gtax, "gift")
         self._record("related_sale", s, b, a, ok, fraction=q, market_value=q * self.mv(a), tax_value=market,
-                     price=price, debt=loan + dep, cash=cash, family_loan=due - cash, cgt=t, gift_tax=gtax,
+                     price=price, debt=loan + dep, cash=cash, bank_loan=bank, family_loan=due - cash, cgt=t, gift_tax=gtax,
                      acquisition_tax=acq)
         return ok
 
@@ -903,8 +909,15 @@ class Simulator(CapitalMixin):
             return mask
         q, loan, dep = self._slice(a, e, 1.0, mask)
         net, t, cost = self._external_sale(a, e, q, loan, dep, self.disc[a])
-        f = np.where(mask & (net > 0), np.minimum(need / np.maximum(net, 1), 1), 0)
+        # 부동산은 필요한 만큼만 떼어 팔 수 없다. 가진 몫을 모두 팔고 남는 돈은 금융자산에 넣는다
+        f = np.where(mask & (net > 0), 1 if self.re[a] else np.minimum(need / np.maximum(net, 1), 1), 0)
         self._apply_sale(a, e, q * f, loan * f, dep * f, net * f, t * f, cost * f)
+        if self.re[a]:
+            left = np.maximum(self.cash[e] - self.a.cash_reserve, 0) * (f > 0)
+            u = left / self.mv(self.PF)
+            self._move(self.PF, e, e, 0 * u, self.mv(self.PF), self.t)
+            self.units[self.PF, e] += u
+            self.cash[e] -= left
         return f > 0
 
     # ── 실행 ────────────────────────────────────────────────
@@ -932,6 +945,11 @@ class Simulator(CapitalMixin):
         ownership = self._ownership()
         unresolved = np.maximum(-self.cash, 0).sum(0)
         repaid = float(self.repaid.mean() / self.sched.mean()) if self.sched.mean() > 1 else 1.0
+        # 나중에 상속받은 돈으로 갚는 것은 갚을 능력이 아니다. 상환을 시작한 뒤 5년도 따로 본다
+        begun = np.flatnonzero(self.pay_y[:, 0] > 1)
+        if len(begun):
+            due, paid = self.pay_y[begun[0]:begun[0] + 5].sum(0)
+            repaid = min(repaid, float(paid / due))
         if self.a.settle_at_horizon:
             self._settle()
         return Result(plan, wealth, self.consolidated(), self.tax_n, self.tax_pv, self.tax_year, self.cost,

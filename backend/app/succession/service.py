@@ -244,7 +244,7 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
         "benchmark_id": hold.plan.id,
         "recommendations": [{"slot": k, "title": SLOTS[k], "plan_id": e.plan.id if e else None,
                              "verdict": _verdict(e, hold, res["worth_it"])} for k, e in slots.items()],
-        "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "detail": detail,
+        "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "corporate": res["corporate"], "detail": detail,
         "robustness": robust, "sequence": sequence, "rules": rb.citations(),
         "filing": rb.params(date(fam.assumptions.base_year, 12, 31))["filing_deadlines"],
         "input_warnings": input_warnings(fam), "limitations": LIMITATIONS,

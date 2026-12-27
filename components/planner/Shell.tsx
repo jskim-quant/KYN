@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
+// 화면을 옮겨 다녀도 전략 결과의 모양이 깨지지 않게 모든 화면에서 미리 불러온다
+import '@/components/succession/succession.module.css';
+import '@/components/succession/Table.module.css';
 
 const NAV = [['', '현황'], ['/family', '가족·자산'], ['/plan', '전략'], ['/execute', '실행']] as const;
 const ICON: Record<string, string> = {
@@ -21,6 +24,13 @@ function Account() {
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', close); document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
   useEffect(() => {
     const db = createClient();
     db.auth.getUser().then(({ data }) => { if (!data.user) router.push('/auth/login'); });
@@ -32,7 +42,7 @@ function Account() {
     window.location.assign('/');
   }
   return (
-    <details className={s.menu} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details ref={box} className={s.menu} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>내 계정</summary>
       <div>
         {hasFamily && <Link href="/dashboard/family"><span>{familyName}</span><span className={s.edit}>이름 바꾸기</span></Link>}

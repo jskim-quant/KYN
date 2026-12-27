@@ -90,6 +90,7 @@ function Item({ t }: { t: Task }) {
       <div className={s.taskBody}>
         {t.conditional && <p className={s.note}>기간 안에 조건이 맞을 확률 {pct(t.probability)}</p>}
         {debt > 1e6 && ['burdened_gift', 'gift_asset', 'related_sale', 'exchange'].includes(t.tx.kind) && <p className={s.note}>빚 {eok(debt)}을 함께 넘겨요.</p>}
+        {t.tx.kind === 'related_sale' && <p className={s.note}>대금은 은행 대출 {won(t.tx.bank_loan ?? 0)}, 파는 사람에게 나눠 갚을 돈 {won(t.tx.family_loan ?? 0)}, 나머지는 사는 사람의 현금으로 내요.</p>}
         {(t.dues.length > 0) && <label className={s.field}>실행한 날을 넣으면 기한을 알려 드려요
           <input type="date" value={st.date ?? ''} onChange={(e) => p.progress(t.key, { date: e.target.value || undefined })} /></label>}
         {t.dues.length > 0 && <Table scroll={s.scroll} table={s.table}>

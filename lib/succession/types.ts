@@ -40,7 +40,7 @@ export interface PlanRow {
 export interface Transaction {
   kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
   fraction?: number; market_value?: number; tax_value?: number; debt?: number; cash?: number; gift_tax?: number; cgt?: number;
-  acquisition_tax?: number; cost?: number; family_loan?: number; income_tax?: number; benefit?: number; price?: number; qualified?: number;
+  acquisition_tax?: number; cost?: number; family_loan?: number; bank_loan?: number; income_tax?: number; benefit?: number; price?: number; qualified?: number;
 }
 export interface Detail {
   fan: { year: number; p5: number; p25: number; p50: number; p75: number; p95: number; mean: number }[];
@@ -61,10 +61,21 @@ export interface Analysis {
   balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, number | string | Record<string, number>>[]; consolidated: Record<string, number> };
   names: Record<string, string>; benchmark_id: string;
   recommendations: { slot: string; title: string; plan_id: string | null; verdict: string }[];
+  corporate?: CorporateDesign | null;
   plans: PlanRow[]; pareto: string[]; detail: Record<string, Detail>;
   robustness: { case: string; wealth_vs_hold: number; se: number; tax_vs_hold: number }[];
   sequence: { order: string[]; is_current: boolean; tax_pv: number; wealth: number }[];
   filing: import('@/lib/planner/types').Filing; rules: RuleRow[]; input_warnings: string[]; limitations: string[];
+}
+export interface CorporateRow {
+  key: string; title: string; plan_id: string; count: number; asset: string | null; loan: number; annual_cost: number; deemed: number;
+  status: 'rejected' | 'beneficial' | 'not_beneficial'; reason: string;
+  corps: { name: string; loan: number; shareholders: { id: string; share: number }[] }[];
+  metrics: Pick<Metrics, 'tax_vs_hold' | 'wealth_vs_hold' | 'p_shortfall'> | null;
+}
+export interface CorporateDesign {
+  verdict: 'corporation' | 'similar' | 'personal' | 'unavailable'; reason?: string; best?: string; personal?: string; funding?: string;
+  deemed_limit?: number; wealth_vs_personal?: number; tax_vs_personal?: number; close?: string[]; rows: CorporateRow[];
 }
 export interface StoppingResult {
   cost_gift_now: number; cost_never_gift: number; cost_optimal: number; saving_vs_now: number; saving_vs_never: number;

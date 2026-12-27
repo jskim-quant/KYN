@@ -44,8 +44,8 @@ def test_unrepayable_loan_is_rejected():
     bench = o._simulate(Plan(id="B", name="B"), o.mk)
     e = o.evaluate(Plan(id="l", name="l", actions=[
         Action(kind="related_sale", year=0, source="GF", target="P1", asset_id="LAND", fraction=.3, vendor_loan=True)]), bench)
-    assert "LOAN_NOT_REPAID" in {f.code for f in e.findings}
-    assert e.result.loan_repayment < .7
+    # 못 갚으면 산 땅을 급히 되팔아 갚게 되므로 현금 부족으로도 걸린다
+    assert e.rejected and {"LOAN_NOT_REPAID", "TAX_FUNDING_GAP"} & {f.code for f in e.findings}
 
 
 def test_plan_without_tax_cash_is_rejected_until_funded():

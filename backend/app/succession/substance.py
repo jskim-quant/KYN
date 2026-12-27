@@ -30,8 +30,8 @@ class Finding:
 CAPITAL = {"capital_increase", "contribute", "capital_reduction", "merge"}
 
 
-def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CORP})) -> list[Finding]:
-    """corps는 이 거래 시점까지 존재할 수 있는 법인 id다."""
+def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CORP}), owners: dict[str, set[str]] = {}) -> list[Finding]:
+    """corps는 이 거래 시점까지 존재할 수 있는 법인 id, owners는 새 법인의 주주다."""
     out: list[Finding] = []
     corps = corps | {c.id for c in fam.corporations}
     assets, members = {a.id: a for a in fam.assets}, {m.id: m for m in fam.members}
@@ -65,7 +65,8 @@ def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CO
             add("reject", "BUSINESS", f"{a.name}: 사업만 떼어 옮기는 거래(사업양수도·분할)는 지원하지 않는다. 주식이나 합병으로 옮긴다")
         if a.no_transfer:
             add("reject", "PROTECTED_TRANSFER", f"{a.name}: 사용자가 이전을 금지했다")
-        if a.recipients is not None and act.kind in {"gift_asset", "related_sale", "exchange", "contribute"} and act.target not in a.recipients:
+        if a.recipients is not None and act.kind in {"gift_asset", "related_sale", "exchange", "contribute"} and act.target not in a.recipients \
+                and not (owners.get(act.target) and owners[act.target] <= set(a.recipients)):
             add("reject", "RECIPIENT", f"{a.name}: 받을 사람으로 정하지 않은 상대에게 넘기는 거래다")
         if a.no_sale and act.kind in {"sell", "related_sale", "exchange"}:
             add("reject", "PROTECTED_SALE", f"{a.name}: 사용자가 매각을 금지했다")
@@ -84,9 +85,6 @@ def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CO
             add("expert_review", "VENDOR_LOAN", "매매대금을 대여로 처리하면 실제 상환 기록이 없을 때 증여로 재구성될 수 있다", "상증세법 제44조, 제45조")
         else:
             add("info", "PROOF_OF_FUNDS", "매수인의 자금출처와 대금 지급 기록이 필요하다", "상증세법 제45조")
-    if act.kind == "sell" and assets[act.asset_id].kind != AssetKind.FINANCIAL and (
-            act.fraction < 1 or len(assets[act.asset_id].holdings) > 1):
-        add("info", "PARTIAL_SALE", "지분이나 일부만 파는 거래다. 지분 할인을 가정했고 실제 매수자와 가격은 확인이 필요하다")
     if act.kind == "exchange":
         add("expert_review", "EXCHANGE", "양쪽 모두 양도로 과세된다. 감정평가와 교환 목적의 소명이 필요하다", "소득세법 제88조")
     if act.kind == "family_loan":
@@ -137,7 +135,9 @@ def _check_capital(act: Action) -> list[Finding]:
 
 def check_plan(fam: Family, plan: Plan) -> list[Finding]:
     founded = frozenset(a.target or CORP for a in plan.actions if a.kind == "found_corp")
-    out = [f for a in plan.actions for f in check_action(fam, a, founded | {CORP})]
+    # 받을 사람으로 정한 가족만 주주인 새 법인은 그 사람들이 받는 것으로 본다
+    owners = {a.target or CORP: set(a.shares) for a in plan.actions if a.kind == "found_corp"}
+    out = [f for a in plan.actions for f in check_action(fam, a, founded | {CORP}, owners)]
     born = {a.target or CORP: a.year for a in plan.actions if a.kind == "found_corp"}
     gone = {a.source: a.year for a in plan.actions if a.kind == "merge"}
     for a in plan.actions:
@@ -146,6 +146,7 @@ def check_plan(fam: Family, plan: Plan) -> list[Finding]:
             late = c not in born and c not in {x.id for x in fam.corporations}
             if late or (c in born and a.year < born[c]) or (c in gone and (a.year > gone[c] or (a.year == gone[c] and a.kind == "invest"))):
                 out.append(Finding("reject", "CORP_MISSING", f"{c}: 설립 전이거나 합병으로 없어진 법인을 거래에 썼다"))
+    out += _partial_sales(fam, plan)
     split = {}
     for a in plan.actions:
         if a.kind == "family_loan" and a.loan_rate is not None and a.loan_rate < .046 and a.target not in {m.id for m in fam.members}:
@@ -176,6 +177,27 @@ def check_plan(fam: Family, plan: Plan) -> list[Finding]:
         out.append(Finding("reject", "BEYOND_HORIZON", "분석 기간 이후의 거래다"))
     uniq = {(f.level, f.code, f.message): f for f in out}
     return list(uniq.values())
+
+
+def _partial_sales(fam: Family, plan: Plan) -> list[Finding]:
+    """부동산을 남에게 팔려면 그해 거래가 끝났을 때 가족에게 남은 지분이 없어야 한다. 공동소유자는 함께 팔아야 한다."""
+    estate = {a.id: a for a in fam.assets if a.is_real_estate}
+    left = {k: {h.owner_id: h.share for h in a.holdings} for k, a in estate.items()}
+    out = []
+    for y in sorted({a.year for a in plan.actions}):
+        sold = set()
+        for a in (x for x in plan.actions if x.year == y and x.asset_id in estate):
+            q = left[a.asset_id].get(a.source, 0) * a.fraction
+            if a.kind == "sell":
+                sold.add(a.asset_id)
+            elif a.kind in {"gift_asset", "related_sale", "exchange", "contribute"}:
+                left[a.asset_id][a.target] = left[a.asset_id].get(a.target, 0) + q
+            else:
+                continue
+            left[a.asset_id][a.source] = left[a.asset_id].get(a.source, 0) - q
+        out += [Finding("reject", "PARTIAL_SALE", f"{estate[k].name}: 지분이나 일부만 남에게 파는 거래다. 살 사람을 찾기 어려워 후보에서 뺐다")
+                for k in sorted(sold) if sum(left[k].values()) > 1e-6]
+    return out
 
 
 def check_result(plan: Plan, r: Result, bench: Result) -> list[Finding]:

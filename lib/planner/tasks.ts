@@ -65,7 +65,8 @@ export function josa(word: string, pair: '이/가' | '을/를' | '은/는'): str
 export function title(t: Transaction, names: Record<string, string>): string {
   const n = (id: string | null) => (id ? names[id] ?? id : '외부');
   const plain = ['merge', 'capital_increase', 'capital_reduction', 'contribution', 'gift_cash', 'family_loan', 'invest'].includes(t.kind);
-  const part = ['sell', 'gift_asset', 'burdened_gift', 'related_sale'].includes(t.kind) && t.fraction && t.fraction < 0.995 ? `${Math.round(t.fraction * 100)}% 지분 ` : '';
+  if (t.kind === 'sell' && t.fraction && t.fraction < 0.995) return `${n(t.from)} ${names[t.asset ?? ''] ?? ''} 매각 (공동소유자와 함께)`;
+  const part = ['gift_asset', 'burdened_gift', 'related_sale'].includes(t.kind) && t.fraction && t.fraction < 0.995 ? `${Math.round(t.fraction * 100)}% 지분 ` : '';
   const what = t.asset && !plain ? `${names[t.asset] ?? t.asset} ${part}` : '';
   const how = VERB[t.kind] ?? t.kind;
   if (t.kind === 'sell' || t.kind === 'borrow' || t.kind === 'invest') return `${n(t.from)} ${what}${how}`;
