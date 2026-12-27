@@ -153,6 +153,10 @@ def generate_atoms(fam: Family) -> list[list[Action]]:
             if h.loan + h.deposit > 0 and rel == "lineal_ascendant":
                 atoms.append([Action(kind="gift_asset", year=0, source=h.owner_id, target=m.id, asset_id=a.id,
                                      fraction=1, assume_debt=True)])
+        if a.kind != AssetKind.HOME:  # 증여세와 취득세를 낼 돈. 담보 한도의 절반과 전부
+            room = value * fam.assumptions.bridge_ltv - h.loan - h.deposit
+            atoms += [[Action(kind="borrow", year=y, source=h.owner_id, asset_id=a.id, amount=int(room * f))]
+                      for y in years[:2] for f in (.25, .5, .95) if room * f >= .3 * EOK]
         if a.kind != AssetKind.HOME and not a.no_sale:
             if h is a.holdings[0]:  # 남에게는 통째로만 판다. 공동소유면 함께 판다
                 atoms += [whole_sale(a, y) for y in years]
@@ -360,6 +364,7 @@ class Optimizer:
         self.evaluations = 0
         self.base = {}
         self.pruned: dict[str, int] = {}
+        self.trace: list[dict] = []  # 탐색 단계마다 만든 조합 수와 그때까지 가장 나은 값
 
     def _simulate(self, plan: Plan, mk: Market) -> Result:
         self.evaluations += 1
@@ -389,6 +394,11 @@ class Optimizer:
         loss = max(-m["wealth_vs_hold"], 0)
         return {"plan": plan, "tax": m["tax_pv"] + 2 * loss, "utility": m["utility"], "funded": not bad}
 
+    def _log(self, step: str, tried: int, passed: list[dict]):
+        ok = [x for x in passed if x["funded"]]
+        self.trace.append({"step": step, "tried": tried, "passed": len(ok), "best_utility": max((x["utility"] for x in ok), default=None),
+                           "best_tax": min((x["tax"] for x in ok), default=None)})
+
     def search(self) -> list[Plan]:
         bench = self._simulate(Plan(id="B", name="B"), self.search_mk)
         cfgs = [dict(spouse_share=s, bridge_loan=b) for s in ("legal", "deduction_max", "none") for b in (False, True)]
@@ -409,9 +419,10 @@ class Optimizer:
         nf = max(2, self.s.pool // 3)
         pool = [a for a, _ in top(rest, self.s.pool - nf, lambda i: i[1]) + top(fund, nf, lambda i: i[1])]
         beam = top([x for _, x in singles], self.s.beam)
+        self._log("거래 하나", len(generate_atoms(self.fam)), [x for _, x in singles])
         seen, archive = set(), [x for x in beam if x["funded"]]
         for _ in range(self.s.depth - 1):
-            grown = []
+            grown, tried = [], 0
             for b in beam:
                 for a in pool:
                     acts = order([*b["plan"].actions, *a])
@@ -419,6 +430,7 @@ class Optimizer:
                     if key in seen or len({v.model_dump_json() for v in acts}) < len(acts):
                         continue
                     seen.add(key)
+                    tried += 1
                     x = self._score(Plan(id="b", name="b", actions=acts, **base), bench, True)
                     if x:
                         grown.append(x)
@@ -426,6 +438,11 @@ class Optimizer:
                 break
             beam = top(grown, self.s.beam)
             archive += top([x for x in grown if x["funded"]], self.s.beam * 2)
+            self._log(f"거래 {_ + 2}개 조합", tried, grown)
+        # 이산 후보에서 고른 해를 금액·지분·시점의 연속 공간에서 다시 다듬는다
+        lead = {id(x): x for x in (max(archive, key=lambda i: i["utility"]), min(archive, key=lambda i: i["tax"]))} if archive else {}
+        tuned = [self.refine(x, bench, key) for x, key in zip(lead.values(), (lambda i: i["utility"], lambda i: -i["tax"]))]
+        archive += [x for x in tuned if all(x["plan"].actions != y["plan"].actions for y in archive)]
         picks = top(archive, 10)
         plans = []
         for i, x in enumerate(picks):
@@ -442,6 +459,40 @@ class Optimizer:
             plans.append(p.model_copy(update={"id": f"{p.id}c", "code": "S14", "name": f"{p.name} (증여는 가격 조건 충족 시)",
                                               "actions": [trig if a is g else a for a in p.actions]}))
         return plans
+
+    def refine(self, start: dict, bench: Result, key, budget: int = 48) -> dict:
+        """좌표별 패턴 탐색. 한 번에 한 거래의 지분·금액·시점만 바꾸고, 나아지지 않으면 보폭을 줄인다."""
+        best, step, tried, passed = start, .4, 0, [start]
+        while tried < budget and step > .04:
+            moved = False
+            for i, a in enumerate(best["plan"].actions):
+                if a.trigger or a.kind in {"invest", "sell", "found_corp"}:
+                    continue
+                opts = []
+                for m in (1 + step, 1 / (1 + step)):
+                    if a.asset_id and a.kind != "borrow":
+                        opts.append({"fraction": round(min(1.0, a.fraction * m), 4), **({"bank_loan": int(a.bank_loan * m)} if a.bank_loan else {})})
+                    elif a.amount:
+                        opts.append({"amount": int(a.amount * m)})
+                if step > .2:
+                    opts += [{"year": y} for y in (a.year - 2, a.year + 2) if 0 <= y < self.fam.assumptions.horizon]
+                for change in opts:
+                    if tried >= budget or all(getattr(a, k) == v for k, v in change.items()):
+                        continue
+                    tried += 1
+                    acts = [x.model_copy(update=change) if j == i else x for j, x in enumerate(best["plan"].actions)]
+                    x = self._score(best["plan"].model_copy(update={"actions": order(acts)}), bench)
+                    if x:
+                        passed.append(x)
+                        if key(x) > key(best) * (1 + 1e-6 * (1 if key(best) > 0 else -1)):
+                            best, moved = x, True
+                            break
+                if moved:
+                    break
+            if not moved:
+                step /= 2
+        self._log("금액·지분·시점 미세 조정", tried, passed)
+        return best
 
     def fund(self, plan: Plan, bench: Result) -> Plan:
         """세금 재원이 없는 계획에 매각이나 담보대출을 붙여 본다. 가능한 것 중 효용이 가장 높은 것을 쓴다."""
@@ -516,7 +567,7 @@ class Optimizer:
         front = pareto([e for e in ok])
         return {"benchmark": hold, "evaluated": ev, "slots": slots, "pareto": front,
                 "corporate": corporate, "worth_it": ok_worth, "stage1_limit": limit,
-                "evaluations": self.evaluations, "pruned": self.pruned}
+                "evaluations": self.evaluations, "pruned": self.pruned, "trace": self.trace}
 
     def order_sensitivity(self, plan: Plan) -> list[dict]:
         """같은 거래들의 실행 연도를 서로 바꿨을 때의 결과."""

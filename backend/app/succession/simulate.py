@@ -60,6 +60,11 @@ def build_market(fam: Family, n: int, seed: int) -> Market:
         raise ValueError(f"상관행렬 크기는 자산 수+2({len(kinds) + 1})여야 한다: 자산, 투자포트폴리오, 금리")
     z = stochastic.correlated_normals(rng, a.horizon, corr, n, a.t_dof)
     index = stochastic.price_paths(models, z[:, :-1], rng)
+    extra = np.random.default_rng([seed, 1])  # 개발계획이 없는 가족의 난수는 그대로 둔다
+    for k, x in enumerate(fam.assets):
+        t0 = x.development.year - a.base_year if x.development else 0
+        if 0 < t0 <= a.horizon:
+            index[k, t0:] *= 1 + x.development.uplift * (extra.random(n) < x.development.probability)
     rate = stochastic.ou_paths(0.0, 0.0, a.rate_kappa, a.rate_sigma, z[:, -1])
     death = np.full((len(fam.members), n), 10_000)
     half = (n + 1) // 2
@@ -117,8 +122,8 @@ class Result:
 
 class Simulator(CapitalMixin):
     def __init__(self, fam: Family, market: Market, rules: RuleBook, check: bool = False,
-                 collect_log: bool = False):
-        self.fam, self.mk, self.rb, self.check, self.collect = fam, market, rules, check, collect_log
+                 collect_log: bool = False, track: bool = False):
+        self.fam, self.mk, self.rb, self.check, self.collect, self.track = fam, market, rules, check, collect_log, track
         self.a = fam.assumptions
         self.N, self.T = market.n, self.a.horizon
         self.nm, self.nk = len(fam.members), len(fam.assets) + 1
@@ -189,6 +194,8 @@ class Simulator(CapitalMixin):
         self.tax_pv, self.cost, self.tax_year = z(), z(), np.zeros(self.T + 1)
         self.short, self.forced = np.zeros(N, bool), np.zeros(N, bool)
         self.gap = z()
+        self.flow: dict[str, np.ndarray] = {}
+        self.cash_by = np.zeros((self.T + 1, self.E))
         self.gifts: list[Gift] = []
         self.done = [np.zeros(N, bool) for _ in plan.actions]
         self.log: list[dict] = []
@@ -291,6 +298,11 @@ class Simulator(CapitalMixin):
         self.tax_pv = self.tax_pv + amount * (1 + self.a.discount_rate) ** -self.t
         self.tax_year[self.t] += amount.mean()
 
+    def _note(self, kind: str, e: int, amount):
+        """현금흐름표. 해마다 사람·법인별 평균 유입(+)과 유출(-)을 적는다."""
+        if self.track:
+            self.flow.setdefault(kind, np.zeros((self.T + 1, self.E)))[self.t, e] += float(np.mean(amount))
+
     def _pay_tax(self, e: int, kind: str, amount: np.ndarray, installment: str | None = None):
         self._book(kind, amount)
         now = amount
@@ -302,10 +314,12 @@ class Simulator(CapitalMixin):
             now = amount - part * yrs
             self.due[e, self.t + 1:self.t + 1 + yrs] += part
         self.cash[e] -= now
+        self._note("transfer_tax", e, -now)
 
     def _spend(self, e: int, amount: np.ndarray):
         self.cost = self.cost + amount
         self.cash[e] -= amount
+        self._note("corporate_cost", e, -amount)
 
     def _record(self, act: str, src: int | None, dst: int | None, asset: int | None, mask: np.ndarray, **values):
         if not self.collect or not mask.any():
@@ -432,6 +446,9 @@ class Simulator(CapitalMixin):
             self._book("corporate", ctax)
             self._book("holding", hold[c])
             self.cash[c] += net - div
+            for k, v in (("rent", rent[c]), ("investment", fin[c] + fin_il[c] + div_in[c]), ("interest", -intr[c] - pay_il[c] - penalty[c]),
+                         ("holding_tax", -hold[c]), ("corporate_cost", -admin), ("income_tax", -ctax), ("dividend_paid", -div)):
+                self._note(k, c, v)
             self.cost = self.cost + admin + intr[c] + penalty[c]
             for h in range(E):
                 u = self.units[self.eq(c), h]
@@ -456,6 +473,9 @@ class Simulator(CapitalMixin):
             self.cost = self.cost + intr[i] + penalty[i]
             self.cash[i] += ((m.net_income - m.living_expense) * infl * on + rent[i] - hold[i] - intr[i]
                              + f - pay_il[i] - t_rent - t_fin - penalty[i])
+            for k, v in (("salary", m.net_income * infl * on), ("living", -m.living_expense * infl * on), ("rent", rent[i]), ("investment", f),
+                         ("interest", -intr[i] - pay_il[i] - penalty[i]), ("holding_tax", -hold[i]), ("income_tax", -t_rent - t_fin)):
+                self._note(k, i, v)
 
         # 연부연납 회차와 가족 간 대여 상환
         rate = p["installment"]["rate"]
@@ -463,6 +483,7 @@ class Simulator(CapitalMixin):
             bal = self.due[e, t:].sum(0)
             self.cash[e] -= self.due[e, t] + bal * rate
             self.cost = self.cost + bal * rate
+            self._note("transfer_tax", e, -self.due[e, t] - bal * rate)
             owed = self.il[:, e].sum(0)
             if owed.any():
                 plan = owed * FAMILY_LOAN_AMORT
@@ -475,6 +496,9 @@ class Simulator(CapitalMixin):
                 self.il[:, e] -= share * pay
                 self.cash += share * pay
                 self.cash[e] -= pay
+                self._note("principal", e, -pay)
+                for q in range(E):
+                    self._note("principal", q, share[q] * pay)
         for k in range(self.A):
             self.loan[k] = np.maximum(self.loan[k], 0)
 
@@ -879,18 +903,21 @@ class Simulator(CapitalMixin):
 
     # ── 유동성 ──────────────────────────────────────────────
     def _resolve(self):
+        order = [self.PF] + [a for a in range(self.PF) if self.kind[a] == AssetKind.FINANCIAL]
+        if (self.cash < 0).any():
+            for e in range(self.E):
+                for a in order:
+                    self._cover(a, e)
+        # 금융자산을 팔아 낼 수 있으면 모자란 것이 아니다. 그래도 남는 부족만 센다
         need0 = np.maximum(-self.cash, 0).sum(0)
         self.short |= need0 > 1e6
         self.short_y[self.t] = (need0 > 1e6).mean()
         self.gap = np.maximum(self.gap, need0)
         if not (need0 > 0).any():
             return
-        order = [self.PF] + [a for a in range(self.PF) if self.kind[a] == AssetKind.FINANCIAL]
         estate = [a for a in range(self.PF) if self.kind[a] == AssetKind.COMMERCIAL]
         estate += [a for a in range(self.PF) if self.kind[a] == AssetKind.LAND]
         for e in range(self.E):
-            for a in order:
-                self._cover(a, e)
             if self.plan.bridge_loan:
                 for a in estate:
                     need = np.maximum(-self.cash[e], 0)
@@ -942,6 +969,8 @@ class Simulator(CapitalMixin):
             self._resolve()
             wealth[t] = self.consolidated()
             cash[t] = self.cash.sum(0).mean()
+            if self.track:
+                self.cash_by[t] = self.cash.mean(1)
         ownership = self._ownership()
         unresolved = np.maximum(-self.cash, 0).sum(0)
         repaid = float(self.repaid.mean() / self.sched.mean()) if self.sched.mean() > 1 else 1.0
@@ -951,7 +980,9 @@ class Simulator(CapitalMixin):
             due, paid = self.pay_y[begun[0]:begun[0] + 5].sum(0)
             repaid = min(repaid, float(paid / due))
         if self.a.settle_at_horizon:
+            track, self.track = self.track, False  # 기간 말 정산은 현금흐름이 아니다
             self._settle()
+            self.track = track
         return Result(plan, wealth, self.consolidated(), self.tax_n, self.tax_pv, self.tax_year, self.cost,
                       self.short, self.forced, self.gap, unresolved, repaid, self.short_y, cash, ownership, self.log, after, worth,
                       {k: float(v.mean()) for k, v in self.unsupported.items() if v.any()})

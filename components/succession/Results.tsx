@@ -23,10 +23,10 @@ export function Summary({ r, plan }: { r: Analysis; plan: PlanRow }) {
         <dl className={s.figures}>
           <div><dt>예상 총세금</dt><dd>{eok(m.tax_pv)}</dd><small>그대로 두면 {eok(b.tax_pv)}, 지금 돈 가치</small></div>
           <div><dt>세금 낸 뒤 순자산</dt><dd>{eok(m.wealth_mean)}</dd><small>운이 나쁜 5%는 {eok(m.wealth.p5)} 이하</small></div>
-          <div><dt>세금 낼 돈이 모자랄 확률</dt><dd>{pct(m.p_shortfall)}</dd><small>그대로 두면 {pct(b.p_shortfall)}</small></div>
+          <div><dt>대출이나 급매가 필요할 확률</dt><dd>{pct(m.p_shortfall)}</dd><small>그대로 두면 {pct(b.p_shortfall)}</small></div>
           <div><dt>부동산을 급히 팔 확률</dt><dd>{pct(m.p_forced_sale)}</dd><small>그대로 두면 {pct(b.p_forced_sale)}</small></div>
         </dl>
-        {m.p_shortfall > 0.3 && <p className={s.caution}>이 방법으로도 세금 낼 돈이 모자랄 확률이 {pct(m.p_shortfall)}예요. 평균 {won(m.max_gap)}, 운이 나쁜 5%는 {won(m.max_gap_p95)} 이상 모자라요. 따로 준비해 두세요.</p>}
+        {m.p_shortfall > 0.3 && <p className={s.caution}>이 방법으로도 대출이나 급매가 필요할 확률이 {pct(m.p_shortfall)}예요. 평균 {won(m.max_gap)}, 운이 나쁜 5%는 {won(m.max_gap_p95)} 이상 모자라요. 따로 준비해 두세요.</p>}
       </section>
 
       {plan.steps.length > 0 && (
@@ -78,7 +78,7 @@ export function Compare({ r, plan, onPick }: { r: Analysis; plan: PlanRow; onPic
       <section className={s.section}>
         <h2>모든 방법</h2>
         <Table scroll={s.scroll} table={s.table}>
-          <thead><tr><th>전략</th><th>총세금</th><th>순자산</th><th>그대로 둘 때보다</th><th>운이 나쁜 5%</th><th>돈이 모자랄 확률</th><th>판정</th></tr></thead>
+          <thead><tr><th>전략</th><th>총세금</th><th>순자산</th><th>그대로 둘 때보다</th><th>운이 나쁜 5%</th><th>대출이나 급매가 필요할 확률</th><th>판정</th></tr></thead>
           <tbody>{rows.map((p) => (
             <tr key={p.id} data-on={p.id === plan.id}>
               <td><button onClick={() => onPick(p.id)}>{planName(p, r.detail, r.names, r.benchmark_id)}</button></td><td>{eok(p.metrics.tax_pv)}</td><td>{eok(p.metrics.wealth_mean)}</td>

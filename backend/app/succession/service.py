@@ -9,12 +9,12 @@ from typing import Callable, Literal, Optional
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import ENGINE_VERSION
+from . import ENGINE_VERSION, explain
 from .model import AssetKind, Family, Plan
 from .mortality import SOURCE as LIFE_TABLE
 from .optimize import Evaluated, Optimizer, Settings, corp_names, describe, label
 from .rulebook import RuleBook
-from .simulate import PORTFOLIO, Simulator, build_market
+from .simulate import PORTFOLIO, Simulator, build_market, default_correlation
 
 SLOTS = {
     "max_tax_saving": "합법적 절세 효과 최대화", "balanced": "절세·자산성장 균형", "conservative": "보수적 자산보존",
@@ -102,6 +102,10 @@ def input_warnings(fam: Family) -> list[str]:
             out.append(f"{a.name}: 세법상 평가액이 없어 시가로 계산했다. 감정평가나 시가인정 여부에 따라 세액이 달라진다")
         if a.is_real_estate and a.annual_holding_tax is None:
             out.append(f"{a.name}: 보유세가 입력되지 않아 총세금에 들어 있지 않다")
+        if a.tax_value is None and (a.appraisal_value or a.official_price):
+            out.append(f"{a.name}: 감정평가액이나 공시가격은 기록만 했다. 세금에 쓰려면 세법상 평가액 칸에 직접 넣어야 한다")
+        if a.development:
+            out.append(f"{a.name}: 개발 완료 때 가격이 {a.development.uplift * 100:+.0f}% 바뀔 확률을 {a.development.probability * 100:.0f}%로 본 사용자 가정이다")
         if a.kind == AssetKind.LAND:
             out.append(f"{a.name}: {'비사업용' if a.non_business_land else '사업용'} 토지로 계산했다. 판정이 바뀌면 양도세가 크게 달라진다")
         if a.kind == AssetKind.HOME:
@@ -188,7 +192,27 @@ def snapshot(fam: Family) -> dict:
                 continue
             q = sim.units[k, i]
             sales.append({"asset": a.id, "owner": h.owner_id, "value": a.market_value * h.share, "tax": float(sim._cgt(k, i, q, sim.mv(k)).mean())})
-    return {"base_year": fam.assumptions.base_year, "balance_sheet": sheet, "deaths": deaths, "sales": sales, "warnings": input_warnings(fam)}
+    return {"base_year": fam.assumptions.base_year, "balance_sheet": sheet, "deaths": deaths, "sales": sales, "projection": projection(fam, rb), "warnings": input_warnings(fam)}
+
+
+def projection(fam: Family, rb: RuleBook, paths: int = 600) -> dict:
+    """아무 거래도 하지 않을 때의 순자산과 현금흐름. 최소 20년을 본다."""
+    far = fam.model_copy(update={"assumptions": fam.assumptions.model_copy(update={"horizon": max(20, fam.assumptions.horizon)})})
+    sim = Simulator(far, build_market(far, paths, 7), rb, track=True)
+    r = sim.run(Plan(id="hold", name="hold"))
+    y0, T, n = fam.assumptions.base_year, far.assumptions.horizon, sim.nm + len(fam.corporations)
+    q = np.percentile(r.wealth, [5, 25, 50, 75, 95], axis=1)
+    known = sum(sim.flow.values(), np.zeros((T + 1, sim.E)))
+    opening = np.array([m.cash for m in fam.members] + [c.cash for c in fam.corporations], float)
+    flows = []
+    for t in range(1, T + 1):
+        before = sim.cash_by[t - 1] if t > 1 else np.concatenate([opening, np.zeros(sim.E - n)])
+        moved = sim.cash_by[t] - before - known[t]  # 자산을 사고판 돈, 상속으로 옮겨 간 현금
+        flows.append({"t": t, "opening": before[:n].tolist(), "closing": sim.cash_by[t][:n].tolist(),
+                      "items": {k: v[t][:n].tolist() for k, v in sim.flow.items() if np.abs(v[:, :n]).max() > 1} | {"moved": moved[:n].tolist()}})
+    return {"paths": paths, "ids": sim.ids[:n],
+            "fan": [{"year": y0 + t, "p5": q[0, t], "p25": q[1, t], "p50": q[2, t], "p75": q[3, t], "p95": q[4, t], "mean": r.wealth[t].mean()} for t in range(T + 1)],
+            "p_shortfall": float(r.shortfall.mean()), "flows": flows}
 
 
 def _worth_after(fam: Family, rb: RuleBook, plan: Plan) -> Optional[dict]:
@@ -230,6 +254,13 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
     for e in res["evaluated"]:
         if not e.rejected and e.plan.id not in detail:
             detail[e.plan.id] = _detail(e, fam, rb)
+    valid = [e for e in res["evaluated"] if not e.rejected]
+    bins = explain.wealth_bins([e.result for e in valid])
+    for e in valid:
+        detail[e.plan.id]["hist"] = explain.histogram(e.result.settled, bins)
+        detail[e.plan.id]["convergence"] = explain.convergence(e.result.settled, hold.result.settled) if e is not hold else []
+    a = fam.assumptions
+    corr = np.array(a.correlation) if a.correlation else default_correlation([x.kind for x in fam.assets] + [AssetKind.FINANCIAL])
     body = json.dumps(req.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
     out = {
         "meta": {"engine_version": ENGINE_VERSION, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -245,6 +276,8 @@ def analyze(req: AnalyzeRequest, progress: Callable[[str], None] = lambda s: Non
         "recommendations": [{"slot": k, "title": SLOTS[k], "plan_id": e.plan.id if e else None,
                              "verdict": _verdict(e, hold, res["worth_it"])} for k, e in slots.items()],
         "plans": [_row(e, fam, res["worth_it"]) for e in res["evaluated"]], "pareto": res["pareto"], "corporate": res["corporate"], "detail": detail,
+        "model": {**explain.market_view(fam, opt.mk, corr), "bins": bins.tolist(), "trace": res["trace"], "search_paths": s.search_paths,
+                  "risk_aversion": s.risk_aversion, "liquidity_aversion": s.liquidity_aversion, "min_benefit": s.min_benefit},
         "robustness": robust, "sequence": sequence, "rules": rb.citations(),
         "filing": rb.params(date(fam.assumptions.base_year, 12, 31))["filing_deadlines"],
         "input_warnings": input_warnings(fam), "limitations": LIMITATIONS,

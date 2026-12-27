@@ -8,7 +8,9 @@ export interface Holding {
 }
 export type AssetKind = 'land' | 'commercial' | 'home' | 'financial' | 'business';
 export interface PriceModel { kind: 'gbm' | 'jump' | 'mean_reverting'; mu: number; sigma: number; [k: string]: number | string }
+export interface Development { year: number; uplift: number; probability: number }
 export interface Asset {
+  detail?: string | null; official_price?: number | null; appraisal_value?: number | null; valuation_date?: string | null; price_source?: string; development?: Development | null;
   id: string; name: string; kind: AssetKind; market_value: number; tax_value: number | null; holdings: Holding[];
   annual_rent: number; annual_expense: number; annual_holding_tax: number | null; loan_rate: number;
   non_business_land: boolean; no_sale: boolean; no_transfer: boolean; recipients?: string[] | null; price: PriceModel; [k: string]: unknown;
@@ -44,7 +46,7 @@ export interface Transaction {
 }
 export interface Detail {
   fan: { year: number; p5: number; p25: number; p50: number; p75: number; p95: number; mean: number }[];
-  tax_by_year: { year: number; tax: number }[]; cash: { year: number; cash: number }[];
+  tax_by_year: { year: number; tax: number }[]; cash: { year: number; cash: number }[]; hist?: number[]; convergence?: { paths: number; mean: number; lo: number; hi: number }[];
   shortfall_by_year: { year: number; p: number }[];
   ownership_end: Record<string, Record<string, number>>; ownership_after: Record<string, Record<string, number>>; worth_after: Record<string, number> | null; transactions: Transaction[];
 }
@@ -55,17 +57,27 @@ export interface RuleRow {
 export interface Analysis {
   meta: {
     engine_version: string; generated_at: string; scenario_id: string; rule_version: string; rules_as_of: string; law_mode: string;
-    paths: number; evaluations: number; pruned: Record<string, number>; tax_tolerance: number; professional_review: string; synthetic: boolean;
+    paths: number; evaluations: number; pruned: Record<string, number>; tax_tolerance: number; stage1_limit?: number; professional_review: string; synthetic: boolean;
   };
   family: Family;
   balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, number | string | Record<string, number>>[]; consolidated: Record<string, number> };
   names: Record<string, string>; benchmark_id: string;
   recommendations: { slot: string; title: string; plan_id: string | null; verdict: string }[];
-  corporate?: CorporateDesign | null;
+  corporate?: CorporateDesign | null; model?: ModelView;
   plans: PlanRow[]; pareto: string[]; detail: Record<string, Detail>;
   robustness: { case: string; wealth_vs_hold: number; se: number; tax_vs_hold: number }[];
   sequence: { order: string[]; is_current: boolean; tax_pv: number; wealth: number }[];
   filing: import('@/lib/planner/types').Filing; rules: RuleRow[]; input_warnings: string[]; limitations: string[];
+}
+interface Fan { p5: number[]; p50: number[]; p95: number[]; samples: number[][] }
+/** 계산에 실제로 쓴 확률 모형과 탐색 기록 */
+export interface ModelView {
+  years: number[]; bins: number[]; correlation: number[][]; t_dof: number | null; mortality: string;
+  assets: (Fan & { id: string; name: string; value: number; params: { kind: string; mu: number; sigma: number; mu_se?: number; jump_intensity?: number; jump_mean?: number; jump_sd?: number; kappa?: number }; development: Development | null })[];
+  rate: Fan & { kappa: number; sigma: number };
+  survival: { id: string; name: string; p: number[] }[];
+  trace: { step: string; tried: number; passed: number; best_utility: number | null; best_tax: number | null }[];
+  search_paths: number; risk_aversion: number; liquidity_aversion: number; min_benefit: number;
 }
 export interface CorporateRow {
   key: string; title: string; plan_id: string; count: number; asset: string | null; loan: number; annual_cost: number; deemed: number;

@@ -22,14 +22,14 @@ export default function CorporateDesign({ r, onPick }: { r: Analysis; onPick: (i
   return (
     <section className={s.section}>
       <h2>{title}</h2>
-      <p className={s.lead} style={{ marginTop: 8 }}>법인을 가장 잘 짜도 법인 없는 최선의 방법보다 가족 순자산이 평균 {won(Math.abs(more))} {more < 0 ? '적어요' : '많아요'}.{more > 0 && c.verdict === 'personal' && ref && best.metrics ? ` 대신 세금은 ${won(best.metrics.tax_vs_hold - ref.tax_vs_hold)} 더 나오고, 돈이 모자랄 확률이 ${pct(ref.p_shortfall)}에서 ${pct(best.metrics.p_shortfall)}로 바뀌어요.` : ''} 주주와 개수를 바꿔 {c.rows.filter((x) => x.count > 0).length}가지를 비교했어요.</p>
+      <p className={s.lead} style={{ marginTop: 8 }}>법인을 가장 잘 짜도 법인 없는 최선의 방법보다 가족 순자산이 평균 {won(Math.abs(more))} {more < 0 ? '적어요' : '많아요'}.{more > 0 && c.verdict === 'personal' && ref && best.metrics ? ` 대신 세금은 ${won(best.metrics.tax_vs_hold - ref.tax_vs_hold)} 더 나오고, 대출이나 급매가 필요할 확률이 ${pct(ref.p_shortfall)}에서 ${pct(best.metrics.p_shortfall)}로 바뀌어요.` : ''} 주주와 개수를 바꿔 {c.rows.filter((x) => x.count > 0).length}가지를 비교했어요.</p>
       <h3 style={{ marginTop: 24 }}>{shown === best ? '그래도 만든다면 이렇게' : '보고 있는 구성'}</h3>
       <Shape x={shown} r={r} limit={c.deemed_limit ?? 0} />
       {shown === best && near.length > 0 && <p className={s.note}>{near.map((x) => x.title).slice(0, 3).join(', ')}{near.length > 3 ? ` 외 ${near.length - 3}가지` : ''}도 결과가 거의 같아요. 이 안에서는 세금보다 누가 경영하고 누가 받을지로 정하세요.</p>}
       <div className={s.bar}><button type="button" className={s.plain} disabled={shown.status === 'rejected'} onClick={() => onPick(shown.plan_id)}>이 구성으로 자세히 보기</button></div>
       <h3 style={{ marginTop: 28 }}>비교한 구성</h3>
       <Table scroll={s.scroll} table={s.table}>
-        <thead><tr><th>구성</th><th>법인 수</th><th>넣는 돈</th><th>세금</th><th>가족 순자산</th><th>돈이 모자랄 확률</th><th>결과</th></tr></thead>
+        <thead><tr><th>구성</th><th>법인 수</th><th>넣는 돈</th><th>세금</th><th>가족 순자산</th><th>대출이나 급매가 필요할 확률</th><th>결과</th></tr></thead>
         <tbody>{c.rows.map((x) => (
           <tr key={x.plan_id} data-on={x === shown}>
             <td>{x.count ? <button type="button" className={s.quiet} style={{ minHeight: 0, padding: 0 }} onClick={() => setOpen(x.plan_id)}>{x.title}</button> : x.title}</td>

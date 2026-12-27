@@ -60,7 +60,7 @@ export function Picker() {
             <p>{goals.join(', ')}</p>
             <h2>{planName(plan, r.detail, r.names, r.benchmark_id)}</h2>
             <b data-good>세금 평균 {won(-plan.metrics.tax_vs_hold)} 줄어요</b>
-            <span>가족 순자산 {signed(plan.metrics.wealth_vs_hold)}, 세금 낼 돈이 모자랄 확률 {Math.round(plan.metrics.p_shortfall * 100)}%. 예상 금액이에요.</span>
+            <span>가족 순자산 {signed(plan.metrics.wealth_vs_hold)}, 대출이나 급매가 필요할 확률 {Math.round(plan.metrics.p_shortfall * 100)}%. 예상 금액이에요.</span>
           </div>
           <button type="button" className={s.primary} onClick={async () => { await p.choose(plan); window.scrollTo({ top: 0 }); }}>이 방법으로 하기</button>
         </section>))}

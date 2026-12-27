@@ -46,7 +46,7 @@ export default function ExecuteStep() {
 
       <dl className={s.facts}>
         {all.length > 0 && <div><dt>거래하며 낼 세금</dt><dd>{won(tax)}</dd><small>예상 금액</small></div>}
-        <div><dt>상속세 낼 돈이 모자랄 확률</dt><dd>{pct(x.metrics.p_shortfall)}</dd><small>{x.metrics.max_gap > 1e6 ? `모자란 돈은 평균 ${won(x.metrics.max_gap)}` : ''}</small></div>
+        <div><dt>대출이나 급매가 필요할 확률</dt><dd>{pct(x.metrics.p_shortfall)}</dd><small>{x.metrics.max_gap > 1e6 ? `모자란 돈은 평균 ${won(x.metrics.max_gap)}` : ''}</small></div>
       </dl>
       </div>
 

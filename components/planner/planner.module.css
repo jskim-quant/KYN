@@ -84,7 +84,7 @@ button.person { cursor: pointer; }
 .person span { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rest { flex: 0 1 0; min-width: 0; transition: flex-grow .6s cubic-bezier(.2, .7, .2, 1); }
 
-.facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 32px; margin: 24px 0 0; padding-top: 20px; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 32px; margin: 24px 0 0; padding-top: 20px; border-top: 1px solid var(--line); }
 .facts dt { font-size: 14px; color: var(--ink-soft); }
 .facts dd { margin: 0; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.5; }
 .facts small { display: block; font-size: 13px; color: var(--ink-soft); font-weight: 400; }

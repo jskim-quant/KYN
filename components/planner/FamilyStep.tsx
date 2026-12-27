@@ -30,6 +30,11 @@ const Check = ({ label, on, set }: { label: string; on: boolean; set: (v: boolea
   <label className={s.check}><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}</label>);
 
 const KINDS: [Asset['kind'], string][] = [['land', '토지'], ['commercial', '상가·건물'], ['home', '실거주 주택'], ['financial', '금융자산'], ['business', '사업 (법인 소유)']];
+const DETAILS: Record<Asset['kind'], string[]> = {
+  land: ['대지', '농지', '임야', '개발 예정지'], commercial: ['상가', '오피스', '공장', '창고', '임대주택'], home: ['아파트', '단독주택', '다세대·연립'],
+  financial: ['예금', 'MMF', '주식', '채권', 'ETF', '펀드', '보험계약', '해외자산', '기타 권리'], business: ['제조', '도소매', '서비스', '기타 사업'],
+};
+const SPEED: [string, string][] = [['0.05', '금방 (급매 5% 할인)'], ['0.15', '보통 (급매 15% 할인)'], ['0.3', '오래 걸림 (급매 30% 할인)']];
 const uuid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)));
 
@@ -196,6 +201,7 @@ function PersonEditor({ isNew, m, f, set, edit, add, remove, close, full }: {
         <Num label="연 생활비 (억)" value={m.living_expense} scale={EOK} step={0.1} onChange={(v) => set({ living_expense: v ?? 0 })} />
         <Num label="종합소득 과세표준 (억)" value={m.taxable_income} scale={EOK} step={0.1} onChange={(v) => set({ taxable_income: v ?? 0 })} />
         <Pick label="세법상 거주지" value={m.tax_residency} onChange={(v) => set({ tax_residency: v })} items={[['KR', '한국'], ['DE', '독일'], ['US', '미국'], ['OTHER', '기타 해외']]} />
+        <Pick label="국적" value={m.nationality} onChange={(v) => set({ nationality: v })} items={[['KR', '한국'], ['DE', '독일'], ['US', '미국'], ['OTHER', '기타']]} />
         <Pick label="배우자" value={m.spouse_id ?? ''} onChange={setSpouse} items={others} />
         <Pick label="부모 1" value={m.parent_ids[0] ?? ''} onChange={(v) => setParent(0, v)} items={others} />
         <Pick label="부모 2" value={m.parent_ids[1] ?? ''} onChange={(v) => setParent(1, v)} items={others} />
@@ -215,6 +221,7 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
       <div className={s.grid} style={{ marginTop: 0 }}>
         <Text label="이름" value={a.name} onChange={(v) => set({ name: v })} />
         <Pick label="종류" value={a.kind} onChange={(v) => set({ kind: v as Asset['kind'], non_business_land: v === 'land' && a.non_business_land, no_sale: v === 'home' ? true : a.no_sale })} items={KINDS} />
+        <Pick label="세부 분류" value={a.detail ?? ''} onChange={(v) => set({ detail: v || null })} items={[['', '고르지 않음'], ...DETAILS[a.kind].map((x) => [x, x] as [string, string])]} />
         <Num label="시장가격 (억)" value={a.market_value} scale={EOK} step={0.5} onChange={(v) => set({ market_value: v || a.market_value })} />
         {a.kind !== 'financial' && <Num label="세법상 평가액 (억)" value={a.tax_value} scale={EOK} step={0.5} optional onChange={(v) => set({ tax_value: v || null })} />}
         {a.kind === 'financial' ? <Num label="연 이자·배당 (%)" value={Number(a.income_yield ?? 0)} scale={0.01} step={0.5} onChange={(v) => set({ income_yield: v ?? 0 })} />
@@ -250,7 +257,25 @@ function AssetEditor({ a, parties, set, remove }: { a: Asset; parties: [string, 
           <Num label="연 변동성 (%)" value={a.price.sigma} scale={0.01} step={1} onChange={(v) => set({ price: { ...a.price, sigma: v ?? 0 } })} />
           <Num label="연 유지비 (억)" value={a.annual_expense} scale={EOK} step={0.01} onChange={(v) => set({ annual_expense: v ?? 0 })} />
           <Num label="대출금리 (%)" value={a.loan_rate} scale={0.01} step={0.1} onChange={(v) => set({ loan_rate: v ?? 0 })} />
+          {estate && <Pick label="얼마나 빨리 팔리나요" value={String(a.forced_sale_discount ?? 0.15)} onChange={(v) => set({ forced_sale_discount: Number(v) })} items={SPEED.some(([k]) => k === String(a.forced_sale_discount ?? 0.15)) ? SPEED : [...SPEED, [String(a.forced_sale_discount), `직접 정한 값 (급매 ${Math.round(Number(a.forced_sale_discount) * 100)}% 할인)`]]} />}
+          <Num label="팔 때 비용 (%)" value={Number(a.selling_cost ?? 0.01)} scale={0.01} step={0.1} onChange={(v) => set({ selling_cost: v ?? 0 })} />
         </div>
+      </details>
+      <details className={s.more}>
+        <summary>가격 근거와 개발계획</summary>
+        <p className={s.note}>공시가격과 감정평가액은 기록만 해요. 세금에 쓰려면 위의 세법상 평가액에 직접 넣어 주세요.</p>
+        <div className={s.grid}>
+          {estate && <Num label="공시가격 (억)" value={a.official_price ?? null} scale={EOK} step={0.5} optional onChange={(v) => set({ official_price: v || null })} />}
+          <Num label="감정평가액 (억)" value={a.appraisal_value ?? null} scale={EOK} step={0.5} optional onChange={(v) => set({ appraisal_value: v || null })} />
+          <label className={s.field}>시장가격을 확인한 날<input type="date" value={a.valuation_date ?? ''} onChange={(e) => set({ valuation_date: e.target.value || null })} /></label>
+          <Text label="가격 출처" value={a.price_source ?? ''} onChange={(v) => set({ price_source: v.slice(0, 100) })} />
+        </div>
+        {estate && <div style={{ marginTop: 12 }}><Check label="개발계획이 있어요" on={!!a.development} set={(v) => set({ development: v ? { year: new Date().getFullYear() + 5, uplift: 0.3, probability: 0.5 } : null })} /></div>}
+        {a.development && <div className={s.grid}>
+          <Num label="완료 예상 연도" value={a.development.year} onChange={(v) => set({ development: { ...a.development!, year: v || a.development!.year } })} />
+          <Num label="완료되면 가격 변화 (%)" value={a.development.uplift} scale={0.01} step={5} minus onChange={(v) => set({ development: { ...a.development!, uplift: v ?? 0 } })} />
+          <Num label="그해에 완료될 확률 (%)" value={a.development.probability} scale={0.01} step={5} onChange={(v) => set({ development: { ...a.development!, probability: Math.min(1, Math.max(0, v ?? 0)) } })} />
+        </div>}
       </details>
       <button type="button" className={s.quiet} onClick={remove}>이 자산 지우기</button>
     </div>);

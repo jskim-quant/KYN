@@ -1,6 +1,7 @@
 """Family Workspace 입력 모델. 금액은 모두 원 단위 정수다."""
 from __future__ import annotations
 
+from datetime import date
 from enum import Enum
 from typing import Literal, Optional
 
@@ -58,6 +59,13 @@ class Holding(Strict):
     deposit: int = Field(0, ge=0, description="임대보증금")
 
 
+class Development(Strict):
+    """개발계획. 완료되면 가격이 한 번 오른다는 사용자 가정이며 전망이 아니다."""
+    year: int = Field(ge=2000, le=2100, description="완료 예상 연도")
+    uplift: float = Field(ge=-.9, le=10, description="완료 때 가격 변화율")
+    probability: float = Field(.5, ge=0, le=1, description="예정한 해에 완료될 확률")
+
+
 class Asset(Strict):
     id: str
     name: str
@@ -78,6 +86,12 @@ class Asset(Strict):
     no_sale: bool = False
     no_transfer: bool = False
     min_hold_until: Optional[int] = None
+    detail: Optional[str] = Field(None, max_length=30, description="오피스, 채권, 보험 같은 세부 분류. 세금 계산은 kind를 따른다")
+    official_price: Optional[int] = Field(None, gt=0, description="공시가격. 기록용이며 세법상 평가액으로 자동 전환하지 않는다")
+    appraisal_value: Optional[int] = Field(None, gt=0, description="감정평가액. 기록용")
+    valuation_date: Optional[date] = Field(None, description="시장가격을 확인한 날")
+    price_source: str = Field("", max_length=100, description="시장가격의 출처")
+    development: Optional[Development] = None
     recipients: Optional[list[str]] = Field(None, description="생전에 넘겨받을 수 있는 구성원. None이면 제한 없음, 빈 목록이면 가족에게 넘기지 않음")
 
     @model_validator(mode="after")

@@ -8,7 +8,7 @@ const HOLD = '#2F5C9E';
 const PICK = '#A97C1E';
 
 /** 좁은 화면에서는 좌표계를 줄여 글자가 작아지지 않게 한다. */
-function useWidth(): number {
+export function useWidth(): number {
   const [w, setW] = useState(720);
   useEffect(() => {
     const fit = () => setW(window.innerWidth < 760 ? 360 : 720);
@@ -19,7 +19,7 @@ function useWidth(): number {
   return w;
 }
 
-function ticks(lo: number, hi: number, n = 4): number[] {
+export function ticks(lo: number, hi: number, n = 4): number[] {
   const raw = (hi - lo) / n || 1;
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw) ?? raw;
@@ -118,7 +118,7 @@ export function TradeOff({ plans, pareto, selected, benchmark, onPick }: {
       </svg>
       {hover && (
         <div className={s.tip} style={{ right: 12, maxWidth: 300 }}>
-          <b>{hover.name}</b><br />세금 {eok(hover.metrics.tax_pv)} · 순자산 {eok(hover.metrics.wealth_mean)}<br />돈이 모자랄 확률 {pct(hover.metrics.p_shortfall)}
+          <b>{hover.name}</b><br />세금 {eok(hover.metrics.tax_pv)} · 순자산 {eok(hover.metrics.wealth_mean)}<br />대출이나 급매가 필요할 확률 {pct(hover.metrics.p_shortfall)}
         </div>
       )}
     </div>

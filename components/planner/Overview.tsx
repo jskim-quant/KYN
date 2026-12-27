@@ -4,6 +4,9 @@ import { eok } from '@/lib/succession/format';
 import { generations, netWorth } from '@/lib/planner/family';
 import { won } from '@/lib/succession/tone';
 import { josa, tasks } from '@/lib/planner/tasks';
+import { FanCompare } from '@/components/succession/charts';
+import type { Detail } from '@/lib/succession/types';
+import CashFlow from './CashFlow';
 import GenerationMap from './GenerationMap';
 import { FindButton } from './Finder';
 import { usePlanner } from './Provider';
@@ -28,6 +31,11 @@ export default function Overview() {
   const seniors = snap?.deaths.filter((d) => d.tax_both > 0 || d.tax > 0) ?? [];
   const worst = [...seniors].sort((a, b) => b.tax_both - a.tax_both)[0];
   const best = worst && seniors.find((d) => d.id === worst.spouse_id);
+  const sheet = snap?.balance_sheet.consolidated ?? {};
+  const owed = (sheet.loans ?? 0) + (sheet.deposits ?? 0), liquid = (sheet.cash ?? 0) + (sheet.financial ?? 0);
+  const far = snap?.projection;
+
+  const party = (id: string) => name(id) || (f.corporations ?? []).find((c) => c.id === id)?.name || '';
   const nameOf = (id: string) => f.assets.find((a) => a.id === id)?.name ?? '';
   return (
     <>
@@ -39,6 +47,11 @@ export default function Overview() {
         {best && best.tax_both < worst.tax_both * 0.98 && ` 순서가 반대면 ${won(best.tax_both)}이에요.`} 오늘 가격과 {snap!.base_year}년 세법 기준이에요.</p>}
       {p.snapshotError && <p className={s.caution}>세금 계산 서버에 연결하지 못해 재산 현황만 보여드려요. ({p.snapshotError})</p>}
 
+      {snap && <dl className={s.facts}>
+        <div><dt>가족 순자산</dt><dd>{won(total)}</dd><small>빚 {won(owed)}을 뺀 금액</small></div>
+        <div><dt>바로 쓸 수 있는 돈</dt><dd>{won(liquid)}</dd><small>현금과 금융자산</small></div>
+        {far && [10, 20].map((n) => far.fan[n] && <div key={n}><dt>{n}년 뒤 순자산</dt><dd>{won(far.fan[n].p50)}</dd><small>대체로 {won(far.fan[n].p5)}에서 {won(far.fan[n].p95)} 사이</small></div>)}
+      </dl>}
       <NextStep />
       </div>
 
@@ -46,6 +59,13 @@ export default function Overview() {
         <div className={s.head}><h2>재산이 누구에게 있나요?</h2><p className={s.note}>가족 순자산 {won(total)}. 칸이 넓을수록 많아요.</p></div>
         <GenerationMap family={f} worth={worth} />
       </section>
+
+      {far && <section className={s.section}>
+        <h2>그대로 두면 순자산은 이렇게 변해요</h2>
+        <p className={s.note}>입력한 상승률로 {far.paths}번 계산했어요. 현금과 금융자산이 모자라 대출이나 급매가 필요할 확률은 {Math.round(far.p_shortfall * 100)}%예요. 전망이 아니라 가정한 값의 결과예요.</p>
+        <FanCompare hold={far as unknown as Detail} pick={far as unknown as Detail} pickName="" />
+      </section>}
+      {far && <CashFlow p={far} name={party} />}
 
       {snap && seniors.length > 0 && <section className={s.section}>
         <h2>누가 먼저 사망하느냐에 따라 달라요</h2>

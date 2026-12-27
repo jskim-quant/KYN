@@ -9,7 +9,14 @@ export interface Snapshot {
   balance_sheet: { members: Record<string, number | string>[]; corporations: Record<string, unknown>[]; consolidated: Record<string, number> };
   deaths: { id: string; name: string; spouse_id: string | null; estate: number; tax: number; tax_both: number; acquisition: number; liquid: number; gap: number }[];
   sales: { asset: string; owner: string; value: number; tax: number }[];
+  projection?: Projection;
   warnings: string[];
+}
+/** 아무 거래도 하지 않을 때의 전망. flows의 숫자 배열은 ids 순서다. */
+export interface Projection {
+  paths: number; ids: string[]; p_shortfall: number;
+  fan: { year: number; p5: number; p25: number; p50: number; p75: number; p95: number; mean: number }[];
+  flows: { t: number; opening: number[]; closing: number[]; items: Record<string, number[]> }[];
 }
 /** 실행하기로 고른 전략. 계산 서버의 결과는 한 시간 뒤 사라지므로 필요한 것만 따로 남긴다. */
 export interface Selection {

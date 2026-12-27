@@ -8,6 +8,7 @@ import { heirsFirst, netWorth } from '@/lib/planner/family';
 import { GOAL, planName, won } from '@/lib/succession/tone';
 import { reportUrl } from '@/lib/succession/api';
 import { Compare, Corporate, Evidence, Structure, Summary, Timing } from '@/components/succession/Results';
+import { Future, Optimal } from '@/components/succession/Model';
 import r from '@/components/succession/succession.module.css';
 import GenerationMap, { generationTotals } from './GenerationMap';
 import { Num } from './FamilyStep';
@@ -16,7 +17,7 @@ import { Running } from './Finder';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 
-const TABS = [['why', '자세히'], ['deals', '거래'], ['all', '모든 방법'], ['when', '시점'], ['basis', '근거와 한계']] as const;
+const TABS = [['why', '자세히'], ['future', '미래 확률'], ['optimal', '최적화'], ['deals', '거래'], ['all', '모든 방법'], ['when', '시점'], ['basis', '근거와 한계']] as const;
 
 export default function StrategyStep() {
   const p = usePlanner();
@@ -48,6 +49,7 @@ export default function StrategyStep() {
   const now = netWorth(res?.family ?? f);
   const then = plan && res ? res.detail[plan.id]?.worth_after : null;
   const scale = Math.max(...generationTotals(res?.family ?? f, now), ...(then ? generationTotals(res!.family, then) : [0]));
+  const show = (k: typeof tab) => { setTab(k); requestAnimationFrame(() => document.getElementById('more')?.scrollIntoView({ block: 'start' })); };
   const pick = (id: string) => { p.look(id); setTab('why'); document.getElementById('answer')?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
 
   return (
@@ -84,6 +86,9 @@ export default function StrategyStep() {
 
         <section className={s.section} id="answer" style={{ scrollMarginTop: 80 }}>
           <Answer plan={plan} name={call(plan)} hold={isHold} end={res.family.assumptions.base_year + res.family.assumptions.horizon} />
+          <div className={s.next}><div><b>{isHold ? `방법 ${res.plans.length}가지를 비교했어요` : `미래 100가지 중 ${Math.round(plan.metrics.p_better_than_hold * 100)}가지에서 그대로 두는 것보다 나아요`}</b>
+            <p>가격, 금리, 상속 시점이 다른 미래 {res.meta.paths.toLocaleString()}가지에서 거래 조합을 {res.meta.evaluations.toLocaleString()}번 계산했어요.</p></div>
+            <div className={s.chips}><button type="button" className={s.plain} onClick={() => show('future')}>확률 보기</button><button type="button" className={s.plain} onClick={() => show('optimal')}>고른 과정 보기</button></div></div>
           <div className={s.head} style={{ marginTop: 32 }}><h3>{isHold ? '지금 재산' : '재산이 이렇게 옮겨 가요'}</h3>
             {then && !isHold && <div className={s.chips} role="group" aria-label="비교 시점">
               <button type="button" className={s.chip} aria-pressed={!after} onClick={() => setAfter(false)}>지금</button>
@@ -94,9 +99,11 @@ export default function StrategyStep() {
 
         <CorporateDesign r={res} onPick={pick} />
 
-        <div className={s.tabs} role="tablist">{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
+        <div className={s.tabs} role="tablist" id="more" style={{ scrollMarginTop: 72 }}>{TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>{label}</button>)}</div>
         <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>
           {tab === 'why' && <Summary r={res} plan={plan} />}
+          {tab === 'future' && <Future r={res} plan={plan} />}
+          {tab === 'optimal' && <Optimal r={res} plan={plan} onPick={pick} />}
           {tab === 'deals' && <Structure r={res} plan={plan} />}
           {tab === 'all' && <Compare r={res} plan={plan} onPick={pick} />}
           {tab === 'when' && <Timing r={res} />}
@@ -104,7 +111,7 @@ export default function StrategyStep() {
         </div>
 
         <div className={s.dock}>
-          <p><b>{call(plan)}</b><span>{isHold ? '그대로 두면 할 일이 없어요. 위에서 다른 방법을 골라 보세요' : plan.status !== 'beneficial' ? '그대로 두는 것보다 낫지 않아 고를 수 없어요' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 돈이 모자랄 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
+          <p><b>{call(plan)}</b><span>{isHold ? '그대로 두면 할 일이 없어요. 위에서 다른 방법을 골라 보세요' : plan.status !== 'beneficial' ? '그대로 두는 것보다 낫지 않아 고를 수 없어요' : <>세금 {signed(plan.metrics.tax_vs_hold)}, 순자산 {signed(plan.metrics.wealth_vs_hold)}<i>, 대출이나 급매가 필요할 확률 {pct(plan.metrics.p_shortfall)}</i></>}</span></p>
           <div className={s.chips}>
             <button type="button" className={s.primary} disabled={isHold || !p.fresh || plan.status !== 'beneficial'} onClick={async () => {
               const old = p.selection;
