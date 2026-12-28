@@ -105,7 +105,7 @@ KYN/
 - [x] **PostgreSQL 연동** — `backend/app/db/*` (SQLAlchemy + Alembic, 로컬 `kyn_dev` DB에
       실제 시딩·저장·재조회까지 검증). 법령 테이블은 YAML이 원천이고 DB는 영속화 계층.
 - [x] **FastAPI 라우터 + Next.js 프론트엔드 연결 확인** — `backend/app/api/routes.py`,
-      `lib/kyn-backend.ts`, `app/api/kyn-backend-check/route.ts` (연결 프록시만, 기존
+      `lib/kyn-backend.ts` (연결 프록시만, 기존
       3천 줄 scenarios 페이지는 안전하게 그대로 둠 — 실제 전환은 별도 승인 필요)
 
 테스트: `backend/tests/` — `python -m pytest -q` (103 passed)

@@ -6,8 +6,8 @@ import s from './planner.module.css';
 
 type Given = Exclude<Role, 'owner'>;
 const GIVEN = Object.keys(ROLE_HELP) as Given[];
-const TABLE: Record<string, string> = { planner_state: '가족·자산과 계획', workspace_members: '함께 보는 사람', workspace_invites: '초대', plan_versions: '검토 버전', review_events: '검토 기록', share_links: '공유 주소', assets: '자산 표', family_members: '구성원 표' };
-const DID: Record<string, string> = { insert: '추가', update: '변경', delete: '삭제', approve: '승인', reject: '돌려보냄', comment: '의견', request: '검토 요청', withdraw: '요청 취소', check_ok: '점검 확인', check_issue: '점검 문제' };
+const TABLE: Record<string, string> = { planner_state: '가족·자산과 계획', workspace_members: '함께 보는 사람', workspace_invites: '초대', families: '가족', past_gifts: '증여 이력', transfer_plans: '예전 이전 계획', corporations: '법인 표', debts: '부채 표', plan_versions: '검토 버전', review_events: '검토 기록', share_links: '공유 주소', assets: '자산 표', family_members: '구성원 표' };
+const DID: Record<string, string> = { insert: '추가', update: '변경', delete: '삭제', approve: '승인', reject: '돌려보냄', comment: '의견', request: '검토 요청', withdraw: '요청 취소', check_ok: '점검 확인', check_issue: '점검 문제', export: '자료 내려받기', join: '합류', code: '초대 코드 만들기' };
 
 /** 함께 보는 사람과 권한, 변경 이력 */
 export default function People({ fid }: { fid: string }) {
@@ -16,6 +16,7 @@ export default function People({ fid }: { fid: string }) {
   const [log, setLog] = useState<{ id: number; actor: string; action: string; created_at: string }[]>([]);
   const [role, setRole] = useState<Given>('tax_professional');
   const [code, setCode] = useState('');
+  const [family, setFamily] = useState('');
   const [state, setState] = useState<'load' | 'none' | 'ok'>('load');
   const [error, setError] = useState('');
   const load = useCallback(async () => {
@@ -40,6 +41,8 @@ export default function People({ fid }: { fid: string }) {
         {owner && <><div className={s.bar}><label className={s.field}>초대할 사람의 권한<select value={role} onChange={(e) => { setRole(e.target.value as Given); setCode(''); }}>{GIVEN.map((r) => <option key={r} value={r}>{ROLE[r]}</option>)}</select></label>
           <button type="button" className={s.plain} onClick={async () => setCode((await run('invite_member', { fid, as_role: role })) ?? '')}>초대 코드 만들기</button></div>
           <p className={s.note}>{ROLE[role]}: {ROLE_HELP[role]}. KYN은 초대받은 사람의 세무사 자격을 확인하지 않아요.</p>
+          <div className={s.bar}><button type="button" className={s.plain} onClick={async () => setFamily((await run('new_family_code', { fid })) ?? '')}>같이 고칠 가족의 가입 코드 만들기</button></div>
+          {family && <label className={s.field} style={{ marginTop: 12 }}>7일 동안 쓸 수 있어요. 새로 만들면 앞의 코드는 막혀요. 받는 사람은 가입할 때 ‘초대 코드 합류’에 넣어요<input readOnly value={family} onFocus={(e) => e.target.select()} /></label>}
           {code && <label className={s.field} style={{ marginTop: 12 }}>7일 안에 한 번 쓸 수 있어요. 받는 사람은 로그인한 뒤 ‘내 계정 &gt; 검토 맡은 가족’에 넣어요<input readOnly value={code} onFocus={(e) => e.target.select()} /></label>}
           <details className={s.more}><summary>변경 이력</summary>{log.length ? <ul className={s.list}>{log.map((x) => { const [t, op, kind] = x.action.split(':'); return <li key={x.id}>{new Date(x.created_at).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })} {people.find((q) => q.user_id === x.actor)?.name ?? '나간 사람 또는 관리 도구'}: {TABLE[t] ?? t} {DID[kind] ?? DID[op] ?? op}</li>; })}</ul> : <p className={s.note}>아직 기록이 없어요.</p>}</details></>}
       </>}

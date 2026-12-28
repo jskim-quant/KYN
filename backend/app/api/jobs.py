@@ -11,6 +11,7 @@ import os
 import secrets
 import threading
 import time
+import traceback
 import zlib
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
@@ -51,8 +52,9 @@ def attempt(kind: str, payload: dict, say: Callable[[str], None]) -> dict:
         return {"status": "stopped", "error": "계산을 멈췄습니다"}
     except ValueError as e:
         return {"status": "error", "error": str(e)}
-    except Exception:
-        log.exception("분석 실패 (입력값은 기록하지 않음)")
+    except Exception as e:
+        # 오류 문구에는 이름이나 금액이 섞일 수 있어 종류와 위치만 남긴다
+        log.error("분석 실패 %s: %s", type(e).__name__, " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_tb(e.__traceback__)[-6:])))
         return {"status": "error", "error": "계산 중 오류가 발생했습니다"}
 
 

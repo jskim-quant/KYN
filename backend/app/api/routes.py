@@ -34,11 +34,6 @@ from app.models.allocation import MarginalPurchaseInput, PortfolioAllocationInpu
 router = APIRouter()
 
 
-@router.get("/health")
-def health():
-    return {"status": "ok"}
-
-
 @router.post("/calc/gift-tax")
 def calc_gift_tax(inp: GiftTaxInput):
     try:

@@ -6,6 +6,7 @@ import { getRules } from '@/lib/succession/api';
 import type { RuleRow } from '@/lib/succession/types';
 import { RULE_STATUS } from '@/lib/succession/format';
 import { LawApi } from '@/components/succession/Results';
+import DataCare from './DataCare';
 import People from './People';
 import { usePlanner } from './Provider';
 import Table from '@/components/succession/Table';
@@ -65,6 +66,7 @@ export default function Settings() {
         <details className={s.more}><summary>적용 중인 규칙 {rules.length}개 보기</summary><Table scroll={s.scroll} table={s.table}><thead><tr><th>법령</th><th style={{ textAlign: 'left' }}>조문</th><th>시행일</th><th>검증</th></tr></thead>
           <tbody>{rules.map((q) => <tr key={`${q.rule_id}${q.version}`}><td>{q.law}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{q.article}</td><td>{q.effective_from}</td><td>{RULE_STATUS[q.status]}</td></tr>)}</tbody></Table></details>
       </section>
+      <DataCare fid={fid} name={p.familyName} />
       <section className={s.section}>
         <h2>예전 화면</h2>
         <p className={s.note}>새 흐름으로 옮기기 전에 쓰던 화면이에요. 계산 방식이 달라 숫자가 서로 다를 수 있어요.</p>

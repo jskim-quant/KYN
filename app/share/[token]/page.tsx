@@ -1,14 +1,15 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase';
 import VersionView from '@/components/planner/VersionView';
 import { ROLE, rpc, STATE, type Shared } from '@/lib/planner/workspace';
 import s from '@/components/planner/planner.module.css';
 
 /** 읽기 전용 공유. 주소의 열쇠는 이 화면 밖으로 보내지 않는다. */
-export default function Page({ params }: { params: { token: string } }) {
+export default function Page({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = use(params);
   const [x, setX] = useState<Shared | null | undefined>();
-  useEffect(() => { rpc<Shared | null>(createClient(), 'open_share', { token: params.token }).then(setX).catch(() => setX(null)); }, [params.token]);
+  useEffect(() => { rpc<Shared | null>(createClient(), 'open_share', { token }).then(setX).catch(() => setX(null)); }, [token]);
   const d = x?.decision, day = (t: string) => new Date(t).toLocaleDateString('ko-KR');
   return (
     <main className={s.ground}><meta name="robots" content="noindex" /><meta name="referrer" content="no-referrer" /><div className={s.page}>

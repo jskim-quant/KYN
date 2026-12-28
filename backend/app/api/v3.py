@@ -1,6 +1,7 @@
 """V3 승계 엔진 API.
 
 접근 제어: KYN_API_TOKEN이 있으면 Bearer 토큰을 요구한다. 없으면 같은 컴퓨터에서 온 요청만 받는다.
+사람은 화면 서버가 확인해 x-kyn-user로 알려 준다. 요청 횟수는 사람과 접속한 기기별로 센다(limits).
 가족 재무정보와 결과는 디스크에 쓰지 않고 메모리에 최대 1시간만 둔다.
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.api import jobs
+from app.api import jobs, limits
 from app.succession import ENGINE_VERSION
 from app.succession.corporate import CorpInput, compare
 from app.succession import advisor, calibrate, law_connector, regions
@@ -40,10 +41,19 @@ def caller(request: Request) -> str:
         return request.headers.get("x-kyn-user", "service")
     if not request.client or request.client.host not in LOCAL:
         raise HTTPException(403, "KYN_API_TOKEN을 설정하지 않은 서버는 로컬 요청만 받습니다")
-    return "local"
+    return request.headers.get("x-kyn-user", "local")
 
 
-router = APIRouter(prefix="/v3", dependencies=[Depends(caller)])
+_window = limits.Window()
+
+
+def limit(request: Request, who: str = Depends(caller)):
+    left = _window.wait(f"{who}|{request.headers.get('x-kyn-client', '')[:64]}", limits.group_of(request.url.path))
+    if left:
+        raise HTTPException(429, "요청이 너무 잦습니다. 잠시 후 다시 시도하세요", headers={"Retry-After": str(left)})
+
+
+router = APIRouter(prefix="/v3", dependencies=[Depends(limit)])
 _store = jobs.make()
 
 

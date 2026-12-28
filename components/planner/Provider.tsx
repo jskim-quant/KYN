@@ -7,7 +7,7 @@ import { chosen, firstStop } from '@/lib/succession/frontier';
 import { familyKey, issues, type Issue } from '@/lib/planner/family';
 import { toSelection } from '@/lib/planner/select';
 import { loadPlanner, saveState, saveTables } from '@/lib/planner/store';
-import type { Selection, Snapshot } from '@/lib/planner/types';
+import type { Saved, Selection, Snapshot } from '@/lib/planner/types';
 
 interface Done { job: string; result: Analysis; key: string; opt: string }
 interface Planner {
@@ -20,7 +20,7 @@ interface Planner {
   opt: RunOptions; setOpt: (o: RunOptions) => void; run: () => Promise<void>; stop: () => void; stage: string;
   done: Done | null; fresh: boolean; planId: string; look: (id: string) => void;
   selection: Selection | null; choose: (p: PlanRow) => Promise<void>; progress: (key: string, p: { done?: boolean; date?: string }) => void; drop: () => void;
-  loadDemo: (which: string) => Promise<void>;
+  loadDemo: (which: string) => Promise<void>; restore: (x: Saved) => void; settle: () => Promise<boolean>;
 }
 const Ctx = createContext<Planner | null>(null);
 export const usePlanner = () => { const x = useContext(Ctx); if (!x) throw new Error('PlannerProvider가 필요해요'); return x; };
@@ -50,6 +50,7 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
   const [selection, setSelection] = useState<Selection | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const abort = useRef<AbortController | null>(null);
+  const imported = useRef(false); // 백업에서 불러오고 아직 저장하지 않았다
 
   const key = useMemo(() => (family ? familyKey(family) : ''), [family]);
   const problems = useMemo(() => (family ? issues(family) : []), [family]);
@@ -114,7 +115,7 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
     try {
       await saveTables(db, fid, family, stored.current ?? family);
       setWhere(await saveState(db, fid, { family, selection }));
-      stored.current = family; setDirty(false); setNotes([]);
+      stored.current = family; imported.current = false; setDirty(false); setNotes([]);
       return true;
     } catch (e) { setError(msg(e)); return false; } finally { setSaving(false); }
   }
@@ -152,6 +153,9 @@ export default function PlannerProvider({ demo = false, children }: { demo?: boo
     snapshot, snapshotError, expert, setExpert, opt, setOpt, run, stop, stage, done, fresh: !!done && done.key === key && done.opt === JSON.stringify(opt), planId, look, selection, choose,
     progress: (k, p) => { if (selection) void keep({ ...selection, progress: { ...selection.progress, [k]: { ...selection.progress[k], ...p } } }); },
     drop: () => void keep(null), loadDemo,
+    restore: (x) => { if (!x.family) return; stop(); imported.current = true; setDone(null); setSelection(x.selection); edit({ ...x.family, name: familyName || x.family.name }); },
+    // 자리를 비워 로그아웃할 때. 직접 고친 내용은 저장하고, 확인하지 않은 백업은 저장된 자료를 덮지 않게 버린다
+    settle: async () => { if (!imported.current) return save(); setDirty(false); return true; },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

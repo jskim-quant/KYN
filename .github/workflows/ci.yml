@@ -12,6 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
+      - run: npm audit --audit-level=high
       - run: npx tsc --noEmit
       - run: npx vitest run
       - run: npx next build
@@ -25,6 +26,9 @@ jobs:
         with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements.txt }
       - run: sudo apt-get update && sudo apt-get install -y redis-server && sudo systemctl stop redis-server
       - run: pip install -r backend/requirements.txt httpx
+      - name: 알려진 취약점
+        run: pip install pip-audit && pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940 # Pillow ImageMath. 고친 버전이 아직 없고 KYN은 외부 이미지를 열지 않는다
+        working-directory: backend
       - run: python -m pytest -q
         working-directory: backend
   mobile:

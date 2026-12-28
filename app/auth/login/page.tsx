@@ -1,8 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase';
+import { forget } from '@/lib/planner/session';
 
 export default function LoginPage() {
   const [email, setEmail]       = useState('');
@@ -11,6 +12,7 @@ export default function LoginPage() {
   const [loading, setLoading]   = useState(false);
   const router = useRouter();
   const supabase = createClient();
+  useEffect(() => { if (new URLSearchParams(window.location.search).has('idle')) setError('한동안 쓰지 않아 로그아웃했어요. 다시 로그인해 주세요.'); }, []);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -18,6 +20,7 @@ export default function LoginPage() {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
+      forget(); // 지난번에 비워 둔 시간이 새 로그인에 이어지지 않게
       router.push('/dashboard');
       router.refresh();
     } catch {

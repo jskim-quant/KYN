@@ -1,0 +1,8 @@
+# 인증서를 스스로 받아 https로 연다. KYN_DOMAIN은 이 서버를 가리키는 주소여야 한다
+{$KYN_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 3MB
+	}
+	reverse_proxy web:3000
+}

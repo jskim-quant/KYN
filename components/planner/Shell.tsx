@@ -3,6 +3,9 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase';
+import { forget } from '@/lib/planner/session';
+import IdleGuard from './IdleGuard';
+import JoinForm from './JoinForm';
 import { usePlanner } from './Provider';
 import s from './planner.module.css';
 // 화면을 옮겨 다녀도 전략 결과의 모양이 깨지지 않게 모든 화면에서 미리 불러온다
@@ -19,9 +22,7 @@ const OLD = ['/dashboard/members', '/dashboard/assets', '/dashboard/tax', '/dash
 function Account() {
   const router = useRouter();
   const path = usePathname();
-  const { familyName, dirty, hasFamily, setError } = usePlanner();
-  const [code, setCode] = useState('');
-  const [copied, setCopied] = useState(false);
+  const { familyName, dirty, hasFamily } = usePlanner();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
   const box = useRef<HTMLDetailsElement>(null);
@@ -34,11 +35,11 @@ function Account() {
   useEffect(() => {
     const db = createClient();
     db.auth.getUser().then(({ data }) => { if (!data.user) router.push('/auth/login'); });
-    db.from('families').select('invite_code').limit(1).maybeSingle().then(({ data }) => setCode(data?.invite_code ?? ''));
   }, [router]);
   async function logout() {
     if (dirty && !window.confirm('저장하지 않은 변경이 있어요. 그래도 로그아웃할까요?')) return;
-    await createClient().auth.signOut();
+    await createClient().auth.signOut({ scope: 'local' });
+    forget();
     window.location.assign('/');
   }
   return (
@@ -46,9 +47,7 @@ function Account() {
       <summary>내 계정</summary>
       <div>
         {hasFamily && <Link href="/dashboard/family"><span>{familyName}</span><span className={s.edit}>이름 바꾸기</span></Link>}
-        {hasFamily && code && <button type="button" onClick={async () => {
-          try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setError(`초대 코드: ${code}`); }
-        }}><span>초대 코드 복사</span><span>{copied ? '복사됨' : code}</span></button>}
+        {hasFamily && <Link href="/dashboard/settings">가족 초대하기</Link>}
         <Link href="/dashboard/review">검토 맡은 가족</Link>
         <Link href="/dashboard/settings">설정</Link>
         <button type="button" onClick={logout}>로그아웃</button>
@@ -75,6 +74,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {NAV.map(([to, label]) => <Link key={to} href={`${p.base}${to}`} aria-current={path === `${p.base}${to}` ? 'page' : undefined}>
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={ICON[to]} /></svg>{label}</Link>)}
           </nav>
+          {!p.demo && <IdleGuard busy={!!p.stage} dirty={p.dirty} save={p.settle} />}
           {p.demo ? <Link href="/auth/signup" className={`${s.plain} ${s.small}`}>내 가족으로 시작</Link> : <Account />}
         </div>
       </header>
@@ -109,5 +109,5 @@ function NoFamily() {
   const p = usePlanner();
   return p.demo ? <p>합성 사례를 불러오지 못했어요. 계산 서버가 켜져 있는지 확인해 주세요.</p>
     : <><h1>연결된 가족이 없어요</h1><p className={s.lead}>가족을 새로 만들거나 초대 코드로 합류하면 여기에서 계획을 시작해요.</p>
-      <div className={s.bar}><Link href="/auth/signup" className={s.primary}>가족 만들기 또는 합류</Link></div></>;
+      <JoinForm /></>;
 }

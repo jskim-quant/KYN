@@ -1,6 +1,13 @@
 # docker compose up --build
-# 값은 .env에 둔다(infrastructure/env.example 참고). 바깥에는 화면(3000)만 열린다.
+# 값은 .env에 둔다(infrastructure/env.example 참고). 바깥에는 https(443)만 열리고, 80은 https로 돌려보낸다.
 services:
+  https:
+    image: caddy:2-alpine
+    environment: { KYN_DOMAIN: "${KYN_DOMAIN:?KYN_DOMAIN을 정해 주세요}" }
+    ports: ["80:80", "443:443"]
+    volumes: ["./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [web]
+    restart: unless-stopped
   web:
     build:
       context: .
@@ -12,7 +19,6 @@ services:
       KYN_BACKEND_URL: http://api:8010
       KYN_API_TOKEN: ${KYN_API_TOKEN:?KYN_API_TOKEN을 정해 주세요}
       KYN_PUBLIC_DEMO: ${KYN_PUBLIC_DEMO:-0}
-    ports: ["3000:3000"]
     depends_on: [api]
   api:
     build: { context: ., dockerfile: infrastructure/api.Dockerfile }
@@ -32,3 +38,5 @@ services:
     image: redis:8-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     tmpfs: [/data]
+volumes:
+  caddy: # 인증서

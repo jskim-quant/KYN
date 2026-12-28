@@ -73,6 +73,8 @@ function device(fid: string): Saved | null {
   try { return JSON.parse(localStorage.getItem(deviceKey(fid)) ?? 'null'); } catch { return null; }
 }
 
+export const forgetDevice = (fid: string) => { try { localStorage.removeItem(deviceKey(fid)); } catch { /* 저장소를 못 쓰는 브라우저 */ } };
+
 export interface Loaded { familyId: string; familyName: string; family: Family; selection: Selection | null; notes: string[]; where: 'account' | 'device' }
 
 export async function loadPlanner(db: SupabaseClient): Promise<Loaded | null> {

@@ -48,6 +48,10 @@ if [ ! -f .env.local ]; then
   echo ".env.local 파일이 없어요. .env.local.example을 복사해 Supabase 주소와 anon 키를 넣어 주세요."; exit 1
 fi
 
+if ! node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 20 || (a == 20 && b >= 9) ? 0 : 1)' 2>/dev/null; then
+  echo "Node.js 20.9 이상이 필요해요. 'brew install node'를 실행한 뒤 다시 해 주세요."; exit 1
+fi
+
 VENV="${KYN_VENV:-$HOME/.kyn-venv}"
 NEW_ENOUGH='import sys; sys.exit(sys.version_info < (3, 12))'
 if ! "$VENV/bin/python" -c "$NEW_ENOUGH" 2>/dev/null; then
@@ -60,7 +64,7 @@ if ! "$VENV/bin/python" -c "$NEW_ENOUGH" 2>/dev/null; then
   "$PY" -m venv --clear "$VENV"
 fi
 "$VENV/bin/python" -m pip install -q --disable-pip-version-check -r backend/requirements.txt
-[ -d node_modules ] && [ node_modules -nt package-lock.json ] || { npm install --no-audit --no-fund; touch node_modules; }
+[ -d node_modules ] && [ node_modules -nt package-lock.json ] || { npm ci --no-audit --no-fund; touch node_modules; }
 
 # 지난번에 만든 화면이 섞이지 않게 비운다. 내려받은 글꼴 등은 남긴다
 [ -d .next ] && find .next -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} +
@@ -69,8 +73,9 @@ if [ "$MODE" = start ]; then
   npx next build >/tmp/kyn-build.log 2>&1 || { tail -30 /tmp/kyn-build.log; exit 1; }
 fi
 
-# 토큰을 정해 두었다면 두 서버가 같은 값을 쓰게 한다
+# 두 서버만 아는 열쇠. 정해 두지 않았으면 켤 때마다 새로 만든다. 같은 컴퓨터의 다른 프로그램이 계산 서버를 부르지 못한다
 TOKEN="$(sed -n 's/^KYN_API_TOKEN=//p' .env.local | tail -1 | tr -d "\"'\r")"
+[ -n "$TOKEN" ] || TOKEN="$(openssl rand -hex 32)"
 trap 'kill $API 2>/dev/null || true' EXIT
 (cd backend && KYN_API_TOKEN="$TOKEN" exec "$VENV/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$API_PORT" --log-level warning) &
 API=$!
@@ -97,4 +102,4 @@ command -v caffeinate >/dev/null 2>&1 && caffeinate -i -w $$ &
 if command -v open >/dev/null 2>&1 && [ -z "$KYN_NO_OPEN" ]; then
   (for _ in $(seq 60); do busy "$PORT" && break; sleep 0.5; done; open "http://localhost:$PORT/dashboard") &
 fi
-KYN_PUBLIC_DEMO=1 KYN_BACKEND_URL="http://127.0.0.1:$API_PORT" npx next "$MODE" -H 0.0.0.0 -p "$PORT"
+KYN_API_TOKEN="$TOKEN" KYN_PUBLIC_DEMO=1 KYN_BACKEND_URL="http://127.0.0.1:$API_PORT" npx next "$MODE" -H 0.0.0.0 -p "$PORT"
