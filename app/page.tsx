@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import ReturnFromMail from './auth/ReturnFromMail';
 
 const serif = { fontFamily: 'var(--font-kyn-serif)' }, sans = { fontFamily: 'var(--font-kyn-sans)' };
 
 export default function HomePage() {
   return (
     <div className="lp" style={sans}>
+      <ReturnFromMail />
 
       {/* Nav */}
       <nav className="lp-nav">

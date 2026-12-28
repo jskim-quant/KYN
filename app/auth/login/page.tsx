@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase';
+import { loginError } from '@/lib/authError';
 import { forget } from '@/lib/planner/session';
 
 export default function LoginPage() {
@@ -23,8 +24,8 @@ export default function LoginPage() {
       forget(); // 지난번에 비워 둔 시간이 새 로그인에 이어지지 않게
       router.push('/dashboard');
       router.refresh();
-    } catch {
-      setError('이메일 또는 비밀번호가 올바르지 않아요.');
+    } catch (e) {
+      setError(loginError(e as { status?: number; code?: string }));
     } finally {
       setLoading(false);
     }
@@ -105,6 +106,10 @@ export default function LoginPage() {
               {loading ? '로그인 중...' : '로그인'}
             </button>
           </form>
+
+          <p style={{ marginTop: 16, textAlign: 'center' }}>
+            <Link href="/auth/reset" style={{ fontSize: 13, color: '#1E1E20', textDecoration: 'underline' }}>비밀번호를 잊었어요</Link>
+          </p>
 
           {/* 하단 링크 */}
           <div style={{ marginTop: 28, paddingTop: 24, borderTop: '1px solid #D8D8D6', display: 'flex', justifyContent: 'center', gap: 6 }}>

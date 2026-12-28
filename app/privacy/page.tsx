@@ -14,7 +14,7 @@ const ROWS: [string, string, string][] = [
 
 export default function Page() {
   return (
-    <main className={s.ground}><div className={s.page}>
+    <main className={s.ground} style={{ minHeight: '100vh' }}><div className={s.page}>
       <p className="kyn-wordmark" style={{ fontSize: 22 }}><Link href="/">KYN</Link></p>
       <h1>개인정보 안내</h1>
       <p className={s.lead}>KYN이 어떤 정보를 어디에 두고 언제 지우는지 적었어요. 2026년 12월 28일 기준이에요.</p>
