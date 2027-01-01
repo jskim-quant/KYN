@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase';
+import { forget } from '@/lib/planner/session';
 
 export default function SignupPage() {
   const [name, setName]           = useState('');
@@ -17,9 +18,9 @@ export default function SignupPage() {
 
   async function handleSignup(e: React.FormEvent) {
     e.preventDefault();
-    if (!name || !email || !password) { setError('모든 항목을 입력하세요.'); return; }
-    if (password.length < 6) { setError('비밀번호는 6자 이상이어야 합니다.'); return; }
-    if (mode === 'join' && !inviteCode) { setError('초대 코드를 입력하세요.'); return; }
+    if (!name || !email || !password) { setError('모든 항목을 입력해 주세요.'); return; }
+    if (password.length < 10) { setError('비밀번호는 10자 이상이어야 해요.'); return; }
+    if (mode === 'join' && !inviteCode) { setError('초대 코드를 입력해 주세요.'); return; }
 
     setLoading(true); setError('');
     try {
@@ -31,9 +32,11 @@ export default function SignupPage() {
 
       const { error: loginError } = await supabase.auth.signInWithPassword({ email, password });
       if (loginError) throw loginError;
+      forget();
 
       if (mode === 'new') {
-        await supabase.rpc('create_family', { family_name: `${name} 가족` });
+        const { error: made } = await supabase.rpc('create_family', { family_name: `${name} 가족` });
+        if (made) throw new Error('가족을 만들지 못했어요. 로그인하면 이어서 만들 수 있어요.');
       } else {
         const { data: joinData } = await supabase.rpc('join_family', {
           code: inviteCode.trim().toUpperCase(),
@@ -43,7 +46,7 @@ export default function SignupPage() {
 
       router.push('/dashboard');
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : '오류가 발생했습니다.');
+      setError(err instanceof Error ? err.message : '오류가 발생했어요.');
     } finally {
       setLoading(false);
     }
@@ -152,7 +155,7 @@ export default function SignupPage() {
             </div>
 
             <div style={{ marginBottom: mode === 'join' ? 16 : 24 }}>
-              <label style={labelStyle}>비밀번호 (6자 이상)</label>
+              <label style={labelStyle}>비밀번호 (10자 이상)</label>
               <input
                 type="password"
                 value={password}
@@ -167,8 +170,8 @@ export default function SignupPage() {
                 <input
                   value={inviteCode}
                   onChange={e => setInviteCode(e.target.value)}
-                  placeholder="XXXXXX"
-                  style={{ ...inputStyle, letterSpacing: 3, textTransform: 'uppercase' }}
+                  autoComplete="off"
+                  style={{ ...inputStyle, letterSpacing: 1 }}
                 />
               </div>
             )}
@@ -178,6 +181,10 @@ export default function SignupPage() {
                 {error}
               </div>
             )}
+
+            <p style={{ fontSize: 12, color: '#6B6B70', lineHeight: 1.6, marginBottom: 16 }}>
+              가족의 이름, 출생연도, 자산을 저장해 세금을 계산해요. 자세한 내용은 <Link href="/privacy" style={{ textDecoration: 'underline' }}>개인정보 안내</Link>에 있어요.
+            </p>
 
             <button
               type="submit"

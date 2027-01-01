@@ -100,7 +100,7 @@ def burdened_gift_atom(inp: BurdenedGiftAtomInput) -> ScenarioEvent:
         tax_consequences=[
             TaxResult(tax_type="gift", amount=gift_result.final_tax,
                       rule_id=",".join(gift_result.rule_ids_used), status=gift_result.status.value),
-            TaxResult(tax_type="cgt", amount=cgt_result.tax, rule_id=",".join(cgt_result.rule_ids_used),
+            TaxResult(tax_type="cgt", amount=cgt_result.total_tax, rule_id=",".join(cgt_result.rule_ids_used),
                       status=cgt_result.status.value),
         ],
         required_documents=[
@@ -180,7 +180,7 @@ def related_party_sale_atom(inp: RelatedPartySaleAtomInput) -> ScenarioEvent:
             amount=inp.sale_price, transfer_date=inp.event_date, verified=inp.price_actually_paid,
         )],
         ownership_changes=[OwnershipChange(asset_id="", from_owner_id=inp.seller_id, to_owner_id=inp.buyer_id, ratio_transferred=1.0)],
-        tax_consequences=[TaxResult(tax_type="cgt", amount=cgt_result.tax,
+        tax_consequences=[TaxResult(tax_type="cgt", amount=cgt_result.total_tax,
                                      rule_id=",".join(cgt_result.rule_ids_used), status=cgt_result.status.value)],
         required_documents=[RequiredDocument(document_type="매매계약서")],
         warnings=warnings,
@@ -209,7 +209,7 @@ def market_sale_atom(inp: MarketSaleAtomInput) -> ScenarioEvent:
         event_date=inp.event_date,
         transaction_type="market_sale",
         parties=[inp.seller_id],
-        tax_consequences=[TaxResult(tax_type="cgt", amount=cgt_result.tax,
+        tax_consequences=[TaxResult(tax_type="cgt", amount=cgt_result.total_tax,
                                      rule_id=",".join(cgt_result.rule_ids_used), status=cgt_result.status.value)],
         required_documents=[RequiredDocument(document_type="매매계약서")],
     )
@@ -278,8 +278,8 @@ def exchange_atom(inp: ExchangeAtomInput) -> ScenarioEvent:
             amount=inp.cash_settlement_by_b_to_a, transfer_date=inp.event_date,
         )] if inp.cash_settlement_by_b_to_a > 0 else [],
         tax_consequences=[
-            TaxResult(tax_type="cgt", amount=a_cgt.tax, rule_id=",".join(a_cgt.rule_ids_used), status=a_cgt.status.value),
-            TaxResult(tax_type="cgt", amount=b_cgt.tax, rule_id=",".join(b_cgt.rule_ids_used), status=b_cgt.status.value),
+            TaxResult(tax_type="cgt", amount=a_cgt.total_tax, rule_id=",".join(a_cgt.rule_ids_used), status=a_cgt.status.value),
+            TaxResult(tax_type="cgt", amount=b_cgt.total_tax, rule_id=",".join(b_cgt.rule_ids_used), status=b_cgt.status.value),
         ],
         required_documents=[RequiredDocument(document_type="교환계약서")],
         warnings=warnings,

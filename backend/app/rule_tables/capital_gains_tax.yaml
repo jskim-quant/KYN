@@ -47,10 +47,9 @@
     - statute: 소득세법
       article: "§95②"
   parameters:
-    years_3_rate: 0.06
-    years_5_rate: 0.10
-    years_10_rate: 0.20
-    years_15_rate: 0.30
+    start_years: 3
+    rate_per_year: 0.02   # 3년 6%부터 매년 2%p
+    max_rate: 0.30        # 15년 이상
     applicable_asset_types: ["상업용부동산", "주거용부동산", "토지"]
   status: pending_review
   reviewed_at: null

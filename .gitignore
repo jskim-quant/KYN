@@ -12,3 +12,6 @@ backend/.pytest_cache/
 *.pyc
 *.tsbuildinfo
 Claude outputs/
+mobile/.expo/
+mobile/dist/
+backend/app/succession/snapshots/

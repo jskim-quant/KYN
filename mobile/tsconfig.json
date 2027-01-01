@@ -1,0 +1,5 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": { "strict": true, "paths": { "@/*": ["../*"], "~/*": ["./src/*"], "@supabase/supabase-js": ["./node_modules/@supabase/supabase-js"] } },
+  "include": ["app", "src", "expo-env.d.ts"]
+}

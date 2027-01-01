@@ -1,0 +1,13 @@
+/* 휴대폰에서는 열이 네 개 이상인 표를 한 줄에 카드 하나로 바꾼다. 가로로 밀지 않아도 모든 값이 보인다. */
+@media (max-width: 760px) {
+  .wrap[data-stack='true'] { overflow: visible; }
+  .wrap[data-stack='true'] table, .wrap[data-stack='true'] tbody { display: block; }
+  .wrap[data-stack='true'] thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .wrap[data-stack='true'] tbody { border-top: 1px solid var(--line); }
+  .wrap[data-stack='true'] tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .wrap[data-stack='true'] tr td { display: block; padding: 0; border: 0; text-align: left !important; white-space: normal; min-width: 0; font-size: 15px; }
+  .wrap[data-stack='true'] tr td:first-child { grid-column: 1 / -1; font-weight: 700; min-width: 0; }
+  .wrap[data-stack='true'] tr td + td::before { content: attr(data-label); display: block; font-size: 12px; line-height: 1.4; color: var(--ink-soft); font-weight: 400; word-break: keep-all; }
+  .wrap[data-stack='true'] tr[data-on='true'] td { background: none; }
+  .wrap[data-stack='true'] tr[data-on='true'] { background: var(--act-tint); padding-left: 10px; padding-right: 10px; }
+}

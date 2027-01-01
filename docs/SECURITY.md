@@ -169,3 +169,28 @@ Visibility was not determinable via CLI during this audit.
 
 **Action required:** Confirm visibility at `https://github.com/jskim-quant/KYN`.
 If the repository is public, treat all committed content as permanently public.
+
+---
+
+## 10. 지금 있는 보호 장치 (PHASE 8)
+
+| 항목 | 어디에 |
+|---|---|
+| 역할과 가족별 분리 | `supabase/migrations/004`, `005`. 시험: `workspace-db.test.ts`, `governance-db.test.ts` |
+| 초대 | 32자리, 7일. 가입 코드는 한 시간에 열 번 틀리면 막힌다 |
+| 서버 권한 확인 | `app/api/succession`이 로그인한 사람을 확인하고, 계산 서버는 `KYN_API_TOKEN`이 없는 요청을 거절한다 |
+| 요청 제한 | 분석은 시간당 30회, 무거운 계산은 분당 20회, 나머지는 분당 600회(`backend/app/api/limits.py`, `jobs.py`) |
+| 세션 | 30분(또는 하루, 일주일) 쓰지 않으면 로그아웃, 모든 기기에서 로그아웃 |
+| 브라우저 | CSP, 다른 사이트 안에 넣기 금지, Referrer 끄기, HSTS(`next.config.js`) |
+| 저장 암호화 | 데이터베이스는 Supabase(AES-256), 대기열은 Fernet, 백업 파일은 AES-256-GCM(암호를 걸었을 때) |
+| 패키지 | CI가 `npm audit`(high 이상)와 `pip-audit`를 돌린다 |
+| 로그 | 계산이 실패하면 오류 종류와 위치만 남긴다 |
+
+Supabase에서 직접 켜야 하는 것: Authentication의 비밀번호 최소 길이 10자와 유출된 비밀번호 차단(유료 요금제), 이메일 확인.
+
+## 11. 유출이 의심될 때
+
+1. 설정에서 모든 기기 로그아웃, 공유 주소 취소, 가입 코드 새로 만들기.
+2. Supabase와 `KYN_API_TOKEN`, `KYN_JOB_KEY`를 새로 만든다.
+3. 변경 이력과 Supabase 로그에서 언제, 누구의 무엇이 나갔는지 확인하고 적어 둔다.
+4. 영향을 받은 사람에게 알린다. 개인정보처리자라면 72시간 안에 알려야 한다(개인정보 보호법 제34조, 시행령 제39조).

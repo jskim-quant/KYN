@@ -93,3 +93,11 @@ AI agents operating in this repository must:
 
 If you are an AI agent and you have detected what may be real personal data in this
 repository, stop all work, do not commit, do not push, and report your finding immediately.
+
+---
+
+## External Law Lookup
+
+The law connector (`backend/app/succession/law_connector.py`) sends only a law name,
+an article number and a date to the official server at `www.law.go.kr`.
+No family member, asset, plan or question text is sent.

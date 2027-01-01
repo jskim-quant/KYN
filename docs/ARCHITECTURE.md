@@ -4,6 +4,8 @@
 아키텍처 전환을 정의한다. Next.js는 프론트엔드로만 남고, 모든 세무·시나리오·점수 계산은
 `backend/`의 FastAPI 서비스가 담당한다.
 
+자산승계 의사결정 엔진(V3)은 [SUCCESSION_ENGINE.md](SUCCESSION_ENGINE.md)에 따로 정리했다.
+
 ## 0. 계층 분리 원칙
 
 기존 KYN의 가장 큰 문제는 "계산"과 "문장/추천"이 한 파일(`scenarios/page.tsx`, 3천 줄+)에
@@ -90,7 +92,7 @@ KYN/
 - [x] **거주자·비거주자 판정 엔진** — `backend/app/engines/rules/residency.py`
       (불명확 시 3개 병렬 시나리오 생성)
 - [x] **증여세·상속세·양도소득세·취득세 규칙 엔진** — `backend/app/engines/rules/*_tax.py`
-      (기존 `lib/tax.ts`와 수치 교차검증 완료, 누진세 계산은 `bracket_calc.py`로 공유)
+      (누진세 계산은 `bracket_calc.py`로 공유. 2026-12-27에 상위 구간 과소계산 오류를 고쳤다 — `AUDIT.md`)
 
 **Phase 3**
 - [x] **거래 원자 9개** — `backend/app/engines/scenario/transaction_atoms.py`
@@ -103,7 +105,7 @@ KYN/
 - [x] **PostgreSQL 연동** — `backend/app/db/*` (SQLAlchemy + Alembic, 로컬 `kyn_dev` DB에
       실제 시딩·저장·재조회까지 검증). 법령 테이블은 YAML이 원천이고 DB는 영속화 계층.
 - [x] **FastAPI 라우터 + Next.js 프론트엔드 연결 확인** — `backend/app/api/routes.py`,
-      `lib/kyn-backend.ts`, `app/api/kyn-backend-check/route.ts` (연결 프록시만, 기존
+      `lib/kyn-backend.ts` (연결 프록시만, 기존
       3천 줄 scenarios 페이지는 안전하게 그대로 둠 — 실제 전환은 별도 승인 필요)
 
 테스트: `backend/tests/` — `python -m pytest -q` (103 passed)

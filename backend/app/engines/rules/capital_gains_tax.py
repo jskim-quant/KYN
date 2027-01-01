@@ -6,11 +6,14 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from app.engines.rules.bracket_calc import parse_brackets, progressive_tax
 from app.engines.rules.rule_loader import RULE_TABLES_DIR, get_active_rule, load_all_rules
 from app.models.legal_rule import LegalCitation, ValueStatus
+
+# 지방세법 제103조의3: 양도소득분 개인지방소득세율은 소득세율의 10%
+LOCAL_INCOME_TAX_RATIO = 0.10
 
 REAL_ESTATE_TYPES = {"상업용부동산", "주거용부동산", "토지"}
 
@@ -36,6 +39,16 @@ class CGTResult(BaseModel):
     rule_ids_used: list[str]
     warnings: list[str]
     note: str = ""
+
+    @computed_field
+    @property
+    def local_income_tax(self) -> float:
+        return self.tax * LOCAL_INCOME_TAX_RATIO
+
+    @computed_field
+    @property
+    def total_tax(self) -> float:
+        return self.tax + self.local_income_tax
 
 
 def _income_tax(taxable: float, income_rule) -> float:
@@ -95,14 +108,8 @@ def compute_cgt(inp: CGTInput, rules: Optional[list] = None) -> CGTResult:
     lthd_rate = 0.0
     if inp.asset_type in REAL_ESTATE_TYPES:
         lp = lthd_rule.parameters
-        if years >= 15:
-            lthd_rate = lp["years_15_rate"]
-        elif years >= 10:
-            lthd_rate = lp["years_10_rate"]
-        elif years >= 5:
-            lthd_rate = lp["years_5_rate"]
-        elif years >= 3:
-            lthd_rate = lp["years_3_rate"]
+        if years >= lp["start_years"]:
+            lthd_rate = min(lp["rate_per_year"] * years, lp["max_rate"])
 
     deducted_gain = gain * (1 - lthd_rate)
     basic_deduction = one_house_rule.parameters["basic_deduction"]  # 250만원, 공통
