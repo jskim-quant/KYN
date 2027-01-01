@@ -84,7 +84,7 @@ def measure(r: Result, bench: Result, s: Settings) -> dict:
     }
 
 
-STEP = {"borrow": 0, "sell": 1, "found_corp": 2, "contribute": 2.3, "capital_increase": 2.5, "merge": 2.7, "capital_reduction": 2.9, "exchange": 3, "gift_asset": 4, "gift_cash": 5, "repay": 5.5, "family_loan": 6,
+STEP = {"borrow": 0, "sell": 1, "found_corp": 2, "contribute": 2.3, "capital_increase": 2.5, "merge": 2.7, "capital_reduction": 2.9, "exchange": 3, "gift_asset": 4, "gift_cash": 5, "corp_gift": 5.2, "repay": 5.5, "family_loan": 6,
         "related_sale": 7, "invest": 9}
 
 
@@ -724,7 +724,7 @@ def pareto(items: list[Evaluated]) -> list[str]:
 
 
 VERB = {"gift_asset": "증여", "gift_cash": "현금증여", "sell": "매각", "related_sale": "가족매매", "exchange": "교환",
-        "family_loan": "대여", "found_corp": "법인설립", "invest": "투자", "borrow": "담보대출", "repay": "대출 상환", "capital_increase": "증자",
+        "family_loan": "대여", "found_corp": "법인설립", "invest": "투자", "borrow": "담보대출", "repay": "대출 상환", "corp_gift": "현금 증여", "capital_increase": "증자",
         "contribute": "현물출자", "capital_reduction": "주식소각(감자)", "merge": "합병"}
 NEW_CORPS = {CORP: "가족법인", "HC": "지주회사", "IC": "투자법인"}
 
@@ -760,8 +760,13 @@ def label(fam: Family, a: Action) -> str:
     if a.kind == "related_sale":
         what += f"(시가의 {a.price_ratio * 100:.0f}%) " if a.price_ratio != 1 else ""
     who = names.get(a.source, a.source) + (f"→{names.get(a.target, a.target)}" if a.target else "")
-    return f"{who} {what}{VERB[a.kind]}"
+    return f"{who} {'해마다 ' if a.repeat > 1 else ''}{what}{VERB[a.kind]}{f' ({a.repeat}년 동안)' if a.repeat > 1 else ''}"
+
+
+def heir_sales(fam: Family, plan: Plan) -> list[str]:
+    names = {a.id: a.name for a in fam.assets}
+    return [f"{names.get(k, k)}: 물려받은 뒤 {'6개월 안에' if v == 0 else f'{v}년째에'} 매각" for k, v in plan.sell_after.items()]
 
 
 def describe(fam: Family, plan: Plan) -> str:
-    return " + ".join(f"{fam.assumptions.base_year + a.year}년 {label(fam, a)}" for a in plan.actions if a.kind != "invest") or "보유"
+    return " + ".join(f"{fam.assumptions.base_year + a.year}년 {label(fam, a)}" for a in plan.actions if a.kind != "invest") + "".join(f" + {x}" for x in heir_sales(fam, plan)) or "보유"

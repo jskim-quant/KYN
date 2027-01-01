@@ -1,6 +1,6 @@
 """확률적 다목적 최적화. 실행 가능한 전략 공간을 여러 차원으로 펼치고, 점마다 결합분포를 계산해 고른다.
 
-결정변수  증여(자산·금액·시점·받는 사람), 매각, 담보대출, 법인(출자금·지분·대여금·금리·배당), 투자 비중, 상속 방법
+결정변수  증여(자산·금액·시점·받는 사람, 해마다 되풀이), 매각(살아서, 물려받은 뒤), 법인에 해마다 증여, 담보대출, 법인(출자금·지분·대여금·금리·배당), 투자 비중, 상속 방법
 제약      법률·실질 검사, 재원, 지급불능, 자산 보존, 순자산 실익, 유동성 부족 확률(chance constraint)
 탐색      Sobol 표본과 검증된 전략 틀에서 시작해 NSGA-II로 세금·순자산·CVaR·유동성 부족 확률을 함께 줄인다
 확인      적은 경로로 거르고, 남은 점만 많은 경로로 다시 계산하고, 추천은 처음 보는 경로로 한 번 더 확인한다
@@ -24,7 +24,7 @@ from scipy.stats import qmc
 
 from . import regions, stress
 from .model import Action, AssetKind, Credit, Family, Plan, Trigger
-from .optimize import (EOK, Optimizer, Settings, _elder, _next, _owners, describe, generate_atoms, label, order, pair_stats,
+from .optimize import (EOK, Optimizer, Settings, _elder, _next, _owners, describe, generate_atoms, heir_sales, label, order, pair_stats,
                        template_plans, whole_sale)
 from .rulebook import RuleBook
 from .simulate import CORP, Simulator, build_market
@@ -274,7 +274,7 @@ class Pool:
 
 class Space:
     """결정변수 벡터 [0,1]^D를 거래 계획으로 바꾸고, 계획을 조금씩 바꾸거나 섞는다."""
-    D = 25
+    D = 32
 
     def __init__(self, fam: Family, seed: int):
         self.fam, self.rng = fam, np.random.default_rng([seed, 9])
@@ -287,6 +287,11 @@ class Space:
         self.give = [(a, h) for a, h in own if not a.no_transfer]
         self.sale = [a for a in {a.id: a for a, _ in own}.values() if not a.no_sale and not a.lived_in]
         self.pledge = own
+        people = {m.id for m in fam.members}
+        # 물려받은 뒤 팔 수 있는 부동산. 사는 집도 부모가 떠난 뒤에는 팔 수 있다
+        self.later = [a.id for a in fam.assets if a.is_real_estate and not a.no_sale and all(h.owner_id in people for h in a.holdings)
+                      and any(fam.generation(h.owner_id) > 0 for h in a.holdings)]
+        self.yearly = self._yearly()
         self.atoms = generate_atoms(fam)
         # 기존 탐색에 없는 거래: 은행 빚 갚기. 배우자 몫의 빚은 돈을 증여해 함께 갚는다
         self.repays = []
@@ -299,6 +304,25 @@ class Space:
                         self.repays.append([Action(kind="gift_cash", year=0, source=self.elder, target=self.sp, amount=int(h.loan)), pay])
                     if h.owner_id not in {m.id for m in fam.members}:  # 법인 빚은 부모가 정상 이자로 빌려준 돈으로 갚는다
                         self.repays.append([Action(kind="family_loan", year=0, source=self.elder, target=h.owner_id, amount=int(h.loan * .5)), pay])
+
+    def _below(self, shares: dict[str, float]) -> int:
+        """주주마다 한 해 이익이 1억원에 닿지 않는 가장 큰 법인 증여액. 법인세를 뺀 이익으로 따지고 백만원 단위로 내린다."""
+        top = max((v for k, v in shares.items() if k != self.elder), default=0)
+        return int(99_000_000 / top / .8 // 1_000_000) * 1_000_000 if top > 0 else 0
+
+    def _yearly(self) -> list[list[Action]]:
+        """해마다 되풀이하는 증여. 이미 있는 가족법인과 자녀·손자녀가 받는다."""
+        out, span = [], sorted({min(y, self.T) for y in (5, 10, self.T)})
+        for c in self.fam.corporations:
+            mine = {h.owner_id: h.share for h in c.shareholders if h.owner_id in self.cash}
+            if any(k in self.kids + self.grand for k in mine) and (amt := self._below(mine)):
+                out += [[Action(kind="corp_gift", year=0, source=self.elder, target=c.id, amount=amt, repeat=n), Action(kind="invest", year=0, source=c.id, repeat=n)] for n in span]
+        for who in self.kids + self.grand:
+            out += [[Action(kind="gift_cash", year=0, source=self.elder, target=who, amount=x, repeat=n)] for x in (20_000_000, 50_000_000, 100_000_000) for n in span]
+        return out
+
+    def after(self, k: int) -> dict[str, int]:
+        return {a: k for a in self.later}
 
     def decode(self, u: np.ndarray) -> Plan:
         v = iter(u)
@@ -335,7 +359,12 @@ class Space:
             acts.append(g)
             if twice > .6 and y + 10 < self.T:
                 acts.append(g.model_copy(update={"year": y + 10}))
-        # 가족법인: 출자금, 부모 지분, 대여금
+        # 팔지 않은 부동산을 물려받은 뒤 팔지, 몇 년 뒤에 팔지
+        wait = {}
+        for a in self.later[:4]:
+            if nx() < .5:
+                wait[a] = (0, 1, 3, 5)[min(int(nx() * 4), 3)]
+        # 가족법인: 출자금, 부모 지분, 대여금, 해마다 주는 돈
         if nx() < .45 and (self.grand or self.kids):
             eq, part, lend = nx(), nx(), nx()
             young = self.grand or self.kids
@@ -348,7 +377,13 @@ class Space:
                 acts += [Action(kind="found_corp", year=0, source=next(iter(shares)), shares=shares), Action(kind="invest", year=0, source=CORP)]
                 if lend > .15:
                     acts.append(Action(kind="family_loan", year=0, source=self.elder, target=CORP, amount=money(lend, .3, 20), loan_rate=0 if lend < .7 else None))
-        return self.tidy(Plan(id="S", name="", actions=acts, **cfg))
+                each, span = nx(), nx()
+                total = sum(shares.values())
+                if each > .4 and (top := self._below({k: v / total for k, v in shares.items()})):
+                    n = max(2, int(span * self.T))
+                    acts += [Action(kind="corp_gift", year=0, source=self.elder, target=CORP, amount=max(int(top * (each - .3) / .7), 1_000_000), repeat=n),
+                             Action(kind="invest", year=0, source=CORP, repeat=n)]
+        return self.tidy(Plan(id="S", name="", actions=acts, sell_after=wait, **cfg))
 
     @staticmethod
     def tidy(p: Plan) -> Plan:
@@ -359,9 +394,13 @@ class Space:
             if k not in seen:
                 seen.add(k)
                 acts.append(a)
+            elif a.kind == "invest" and a.repeat > 1:  # 같은 사람의 투자는 긴 쪽 하나로
+                i = next(i for i, x in enumerate(acts) if (x.kind, x.source, x.target, x.asset_id, x.year) == k)
+                acts[i] = acts[i].model_copy(update={"repeat": max(acts[i].repeat, a.repeat)})
         sold = {(a.asset_id, a.source): a.year for a in acts if a.kind == "sell"}  # 판 뒤에는 증여하거나 담보로 잡을 수 없다
         acts = [a for a in acts if a.kind == "sell" or a.trigger or (a.asset_id, a.source) not in sold or a.year < sold[a.asset_id, a.source]]
-        return p.model_copy(update={"actions": order(acts), "id": "S", "code": "", "name": ""})
+        gone = {a for a, _ in sold}
+        return p.model_copy(update={"actions": order(acts), "sell_after": {k: v for k, v in sorted(p.sell_after.items()) if k not in gone}, "id": "S", "code": "", "name": ""})
 
     def start(self, n: int) -> list[Plan]:
         u = qmc.Sobol(self.D, scramble=True, seed=self.rng).random(n)
@@ -373,13 +412,24 @@ class Space:
         for _ in range(int(r.integers(1, 4))):
             roll = r.random()
             free = [i for i, a in enumerate(acts) if a.kind not in {"invest", "sell"}]
-            if roll < .5 and free:
+            if self.later and r.random() < .15:
+                wait = dict(up.get("sell_after", p.sell_after))
+                a = str(r.choice(self.later))
+                if a in wait and r.random() < .5:
+                    del wait[a]
+                else:
+                    wait[a] = int(r.choice([0, 1, 2, 3, 5]))
+                up["sell_after"] = wait
+            elif roll < .5 and free:
                 i = int(r.choice(free))
                 a, k = acts[i], float(np.exp(r.normal(0, .5)))
                 if a.kind == "found_corp":
                     who = str(r.choice(list(a.shares)))
                     acts[i] = a.model_copy(update={"shares": {**a.shares, who: max(int(a.shares[who] * k), 1_000_000)}})
-                elif a.trigger is None and a.kind in {"gift_asset", "gift_cash"} and r.random() < .35:
+                elif a.repeat > 1 and r.random() < .4:
+                    n = int(np.clip(a.repeat + r.integers(-4, 5), 2, self.T - a.year))
+                    acts = [x.model_copy(update={"repeat": n}) if i == j or (x.kind == "invest" and x.source == a.target and x.repeat > 1) else x for j, x in enumerate(acts)]
+                elif a.trigger is None and a.repeat == 1 and a.kind in {"gift_asset", "gift_cash"} and r.random() < .35:
                     y = int(np.clip(a.year + r.integers(-4, 5), 0, self.T - 1))
                     acts[i] = a.model_copy(update={"year": y})
                 elif a.kind in {"gift_asset", "gift_cash"} and r.random() < .15:
@@ -392,6 +442,8 @@ class Space:
             elif roll < .58 and self.repays:
                 for m in self.repays if r.random() < .5 else [self.repays[int(r.integers(len(self.repays)))]]:
                     acts += m
+            elif roll < .62 and self.yearly:
+                acts += self.yearly[int(r.integers(len(self.yearly)))]
             elif roll < .7 and self.atoms:
                 acts += self.atoms[int(r.integers(len(self.atoms)))]
             elif roll < .8 and acts:
@@ -411,12 +463,22 @@ class Space:
                        {"dividend_payout": float(np.clip(round(p.dividend_payout + r.normal(0, .25), 2), 0, 1))}][k]
         return self.tidy(p.model_copy(update={"actions": acts, **up}))
 
+    def swap_sale(self, p: Plan) -> list[Plan]:
+        """거래 구성은 그대로 두고 부동산을 파는 시점만 바꾼 계획들."""
+        out = []
+        for a in self.later:
+            sells = {x.source for x in p.actions if x.kind == "sell" and x.asset_id == a}
+            acts = [x for x in p.actions if not (x.kind == "sell" and x.asset_id == a) and not (x.kind == "invest" and x.source in sells)]
+            rest = {k: v for k, v in p.sell_after.items() if k != a}
+            out += [p.model_copy(update={"actions": acts, "sell_after": {**rest, **w}}) for w in ({}, {a: 0}, {a: 1}) if sells or {**rest, **w} != p.sell_after]
+        return out
+
     def simplify(self, p: Plan) -> Plan:
         """같은 사람 사이의 증여 둘을 하나로 합치거나 거래 하나를 뺀다. 거래가 많으면 여러 번 되풀이한다."""
         r, acts = self.rng, list(p.actions)
         for _ in range(max(1, deals(p) - MAX_DEALS)):
             twins = [(i, j) for i, a in enumerate(acts) for j, b in enumerate(acts) if i < j and a.kind == b.kind and a.kind in {"gift_asset", "gift_cash"}
-                     and (a.target, a.asset_id) == (b.target, b.asset_id) and (a.source == b.source or a.kind == "gift_cash")]
+                     and (a.target, a.asset_id, a.repeat, b.repeat) == (b.target, b.asset_id, 1, 1) and (a.source == b.source or a.kind == "gift_cash")]
             if twins and r.random() < .6:
                 i, j = twins[int(r.integers(len(twins)))]
                 a, b = acts[i], acts[j]
@@ -446,7 +508,7 @@ class Space:
             own = [g for g in (pa.get(k), pb.get(k)) if g]
             if self.rng.random() < (.55 if len(own) == 1 else 1):
                 acts += own[int(self.rng.integers(len(own)))]
-        cfg = {k: getattr(a if self.rng.random() < .5 else b, k) for k in ("spouse_share", "bridge_loan", "installment", "invest_weight", "dividend_payout", "in_kind")}
+        cfg = {k: getattr(a if self.rng.random() < .5 else b, k) for k in ("spouse_share", "bridge_loan", "installment", "invest_weight", "dividend_payout", "in_kind", "sell_after")}
         return self.tidy(a.model_copy(update={"actions": acts, **cfg}))
 
 
@@ -458,7 +520,7 @@ def decisions(fam: Family, p: Plan) -> dict:
     worth = lambda a: val[a.asset_id] * held.get((a.asset_id, a.source), 0) if a.asset_id in val else nav.get((a.asset_id or "")[:-3], 0) * next(
         (h.share for c in fam.corporations if f"{c.id}_EQ" == a.asset_id for h in c.shareholders if h.owner_id == a.source), 0)
     gifts = [a for a in p.actions if a.kind in {"gift_asset", "gift_cash"}]
-    size = [a.amount if a.kind == "gift_cash" else a.fraction * worth(a) for a in gifts]
+    size = [a.amount * a.repeat if a.kind == "gift_cash" else a.fraction * worth(a) for a in gifts]
     corp = [a for a in p.actions if a.kind == "found_corp"]
     people = {m.id for m in fam.members}
     return {"gift": float(sum(size)), "year": float(np.average([a.year for a in gifts], weights=size)) if sum(size) > 0 else None,
@@ -467,6 +529,7 @@ def decisions(fam: Family, p: Plan) -> dict:
             "parent_share": float(sum(v for a in corp for k, v in a.shares.items() if fam.generation(k) > 0) / max(sum(sum(a.shares.values()) for a in corp), 1)) if corp else None,
             "lend": float(sum(a.amount for a in p.actions if a.kind == "family_loan" and a.target not in people)),
             "borrow": float(sum(a.amount for a in p.actions if a.kind == "borrow") + sum(min(a.bank_loan, a.fraction * worth(a)) for a in p.actions if a.kind == "related_sale")),
+            "corp_gift": float(sum(a.amount * a.repeat for a in p.actions if a.kind == "corp_gift")), "heir_sale": float(sum(val[k] for k in p.sell_after if k in val)),
             "risky": p.invest_weight, "payout": p.dividend_payout}
 
 
@@ -546,7 +609,7 @@ def lens(points: list[dict], key: str, eps: float, hold: dict) -> dict | None:
 
 def deals(p: Plan) -> int:
     """투자를 뺀 거래 수. 공동소유자가 함께 파는 것은 한 건이다."""
-    return len({(a.kind, a.asset_id) if a.kind == "sell" else i for i, a in enumerate(p.actions) if a.kind != "invest"})
+    return len({(a.kind, a.asset_id) if a.kind == "sell" else i for i, a in enumerate(p.actions) if a.kind != "invest"}) + len(p.sell_after)
 
 
 class Frontier:
@@ -618,7 +681,7 @@ class Frontier:
 
     def intensify(self, hold: dict) -> None:
         """목표와 허용 확률마다 가장 나은 점 주위를 집중해서 다시 찾는다. 넓은 탐색만으로는 난수에 따라 답이 흔들린다."""
-        rng, moves = self.space.rng, [[], *self.space.repays, *self.space.atoms]
+        rng, moves = self.space.rng, [[], *self.space.repays, *self.space.atoms, *self.space.yearly]
         spots = [(g, e) for g in GOALS for e in dict.fromkeys((self.req.shortfall, .2, 1.0))]
         best, still = {}, 0
         for k in range(self.z["polish"]):
@@ -637,9 +700,10 @@ class Frontier:
             kinds: dict = {}
             for p in [*done, *loose]:
                 a = p["plan"].actions
-                kinds.setdefault((frozenset(x.asset_id for x in a if x.kind == "sell"), any(x.kind == "repay" for x in a), any(x.kind == "found_corp" for x in a), any(x.kind == "related_sale" for x in a)), []).append(p)
+                kinds.setdefault((frozenset(x.asset_id for x in a if x.kind == "sell"), any(x.kind == "repay" for x in a), any(x.kind == "found_corp" for x in a), any(x.kind == "related_sale" for x in a),
+                                  bool(p["plan"].sell_after), any(x.kind == "corp_gift" for x in a)), []).append(p)
             best_of = [q for ps in kinds.values() if (q := choose(ps, "tax", self.req.shortfall, hold))]
-            leads = {p["id"]: p for p in [*top.values(), *(p for p in free if p), *sorted(best_of, key=lambda p: p["m"]["tax"])[:4]]}
+            leads = {p["id"]: p for p in [*top.values(), *(p for p in free if p), *sorted(best_of, key=lambda p: p["m"]["tax"])[:6]]}
             kids = []
             for p in leads.values():
                 near = sorted(wide, key=lambda q: abs(q["m"]["tax"] - p["m"]["tax"]) + abs(q["m"]["wealth"] - p["m"]["wealth"]))[1:12] or [p]
@@ -691,20 +755,24 @@ class Frontier:
         base = self.explore([HOLD.model_copy(update={"id": "S", "name": "", "code": ""})], "현재 구조")[0]
         base["id"] = "HOLD"
         simple = self.explore([Space.tidy(p) for p in template_plans(fam)], "전략 틀")
+        later = self.explore([Space.tidy(HOLD.model_copy(update={"sell_after": x, "installment": i})) for k in (0, 1, 3) for i in (True, False)
+                              for x in [self.space.after(k), *({a: k} for a in self.space.later)] if x], "물려받은 뒤 팔기")
         quick = dict(search_paths=200, beam=4, depth=2, pool=10) if self.req.depth != "quick" else dict(search_paths=200, beam=2, depth=2, pool=6)
         waiting = self.pool.later(("j_old", self.req.seed, quick))
         self.say(f"방법 후보 {z['start']}개 계산")
         first = self.explore(self.space.start(z["start"]), "공간 표본")
         plans, old_time = waiting()
         old = self.explore([Space.tidy(p) for p in plans], "기존 탐색")
-        self.evolve([base, *simple, *old, *first])
+        self.evolve([base, *simple, *later, *old, *first])
         self.intensify(base["m"])
         search_time = time() - t0
 
         self.say("거래를 하나씩 빼도 되는지 확인")
         for _ in range(2):  # 도움이 되지 않는 거래를 덜어 낸 계획도 후보에 넣는다
             lean = [p for p in self.shortlist(base["m"])[:12] if deals(p["plan"]) > 1]
-            self.explore([Space.tidy(p["plan"].model_copy(update={"actions": [a for a in p["plan"].actions if a is not x]})) for p in lean for x in p["plan"].actions if x.kind in {"gift_asset", "gift_cash", "borrow", "family_loan", "repay"}], "거래 덜기")
+            self.explore([Space.tidy(p["plan"].model_copy(update={"actions": [a for a in p["plan"].actions if a is not x]})) for p in lean for x in p["plan"].actions if x.kind in {"gift_asset", "gift_cash", "borrow", "family_loan", "repay", "corp_gift"}], "거래 덜기")
+            # 파는 시점만 바꿔 본다: 살아서 팔기로 한 것을 물려받은 뒤로 미루거나, 미룬 것을 없앤다
+            self.explore([Space.tidy(q) for p in lean for q in self.space.swap_sale(p["plan"])], "파는 시점 바꾸기")
         self.say("남은 후보를 많은 경로로 다시 계산")
         picks = [base] + [p for p in self.shortlist(base["m"]) if p is not base]
         rich = self.pool.map([("j_score", p["plan"], z["mid"], 2, True) for p in picks])
@@ -743,7 +811,81 @@ class Frontier:
         self.say("5년 뒤에 다시 정하는 계획")
         rolling = self.rolling(lead) if lead else None
         self.limits = self.pool.map([("j_limit", 4000)])[0]
+        self.say("부동산마다 언제 파는 것이 나은지 비교")
+        self.sales = self.sale_times(base)
+        self.say("해마다 넘기는 방법을 비교")
+        self.gifts = self.gift_ways(lead)
         return self._pack(picks, chosen, finals, duel, slices, rolling, {"search": search_time, "old": old_time, "total": time() - t0})
+
+    def sale_times(self, base: dict, most: int = 4) -> list[dict]:
+        """다른 거래는 하지 않고 부동산 하나를 파는 시점만 바꿔 비교한다. 모두 같은 미래를 쓴다."""
+        fam, T = self.fam, self.fam.assumptions.horizon
+        assets = sorted((a for a in fam.assets if a.id in self.space.later), key=lambda a: -a.market_value)[:most]
+        ways = [(f"now{y}" if y else "now", y) for y in (0, 5, 10) if y < T]
+        todo = []
+        for a in assets:
+            # 살고 있는 집은 부모가 살아 있는 동안 파는 것을 비교하지 않는다
+            todo += [(a, k, HOLD.model_copy(update={"id": "S", "actions": whole_sale(a, y)})) for k, y in ways if not a.lived_in]
+            todo += [(a, f"after{w}", HOLD.model_copy(update={"id": "S", "sell_after": {a.id: w}})) for w in (0, 1, 3)]
+        n = min(self.z["mid"], 2000)
+        keep = self.pool.map([("j_score", HOLD, n, 2, True)])[0]
+        rows = self.pool.map([("j_score", p, n, 2, True) for _, _, p in todo])
+        years = self.pool.map([("j_sale", a.id, 1000) for a in assets])
+        take = lambda k, r: {"key": k, **{x: r["m"][x] for x in ("tax", "wealth", "tax_saved", "wealth_gain", "short", "forced")}, "se": r["se"]["wealth_gain"],
+                             "cgt": r["tax_by_type"].get("cgt", 0.0), "inheritance": r["tax_by_type"].get("inheritance", 0.0) + r["tax_by_type"].get("settle_inheritance", 0.0)}
+        out = []
+        for a, ys in zip(assets, years):
+            mine = [take(k, r) for (b, k, p), r in zip(todo, rows) if b is a and not any(f.level == "reject" for f in check_plan(fam, p))]
+            out.append({"asset": a.id, "name": a.name, "value": a.market_value, "tax_value": a.tax_value or a.market_value, "paths": n,
+                        "basis": float(sum(h.acquisition_cost for h in a.holdings)), "since": min(h.acquisition_year for h in a.holdings), "idle_land": a.non_business_land, "years": ys, "ways": [take("keep", keep), *mine]})
+        return out
+
+    def gift_ways(self, lead: dict | None, years: int = 10) -> dict | None:
+        """같은 돈을 개인에게 줄 때와 가족법인에 줄 때. 추천한 방법에 해마다 증여 하나만 더해 비교한다."""
+        sp, fam = self.space, self.fam
+        n, years = min(self.z["mid"], 2000), min(years, fam.assumptions.horizon)
+        old = [(c.id, {h.owner_id: h.share for h in c.shareholders if h.owner_id in sp.cash}) for c in fam.corporations]
+        old = [(c, own) for c, own in old if sum(v for k, v in own.items() if k in sp.kids + sp.grand) > .5]
+        first: list[Action] = []
+        if old:
+            corp, own = max(old, key=lambda x: sum(v for k, v in x[1].items() if k in sp.kids + sp.grand))
+        else:
+            who = [k for k in sp.grand + sp.kids if sp.cash[k] >= 5_000_000]
+            if not who:
+                return None
+            corp, own = CORP, {k: 1 / len(who) for k in who}
+            first = [Action(kind="found_corp", year=0, source=who[0], target=CORP, shares={k: 4_000_000 for k in who})]
+        top = sp._below(own)
+        takers = [k for k in own if k != sp.elder]
+        if not top or not takers:
+            return None
+        strip = lambda p: p.model_copy(update={"actions": [a for a in p.actions if a.kind not in {"gift_cash", "corp_gift", "found_corp"} and CORP not in {a.source, a.target}]})
+        bases = [("lead", strip(lead["plan"]))] if lead else []
+        if sp.sale:  # 추천한 방법에 현금이 없으면 부동산 하나를 판 돈으로 주는 경우를 본다
+            big = max(self.sales, key=lambda x: next((w["wealth"] for w in x["ways"] if w["key"] == "now"), -1e18), default=None)
+            asset = next((a for a in sp.sale if big and a.id == big["asset"]), sp.sale[0])
+            bases.append((asset.name, HOLD.model_copy(update={"id": "S", "actions": whole_sale(asset)})))
+        df = (1 + fam.assumptions.discount_rate) ** -fam.assumptions.horizon
+        found = None
+        for name, base in bases:
+            todo = [("none", 0, base)]
+            for x in (top // 2, top):
+                each = int(x / len(takers))
+                todo += [("person", x, base.model_copy(update={"actions": order([*base.actions, *(Action(kind="gift_cash", year=0, source=sp.elder, target=k, amount=each, repeat=years) for k in takers)])})),
+                         ("corp", x, base.model_copy(update={"actions": order([*base.actions, *first, Action(kind="corp_gift", year=0, source=sp.elder, target=corp, amount=x, repeat=years), Action(kind="invest", year=0, source=corp, repeat=years)])}))]
+            todo = [(k, x, Space.tidy(p)) for k, x, p in todo]
+            if any(f.level == "reject" for _, _, p in todo for f in check_plan(fam, p)):
+                continue
+            rows = []
+            for (k, x, _), r in zip(todo, self.pool.map([("j_score", p, n, 2, True) for _, _, p in todo])):
+                t = r["tax_by_type"]
+                out = t.get("settle_corporate", 0.0) * df
+                rows.append({"key": k, "yearly": x, **{q: r["m"][q] for q in ("tax", "wealth", "short")}, "gift": t.get("gift", 0.0), "corporate": t.get("corporate", 0.0), "out": out,
+                             "kept": r["m"]["wealth"] + out, "se": r["se"]["wealth_gain"], "ok": not {"UNFUNDED", "INSOLVENT", "TAX_FUNDING_GAP"} & set(r["hard"])})
+            found = {"base": name, "years": years, "corp": corp, "new": not old, "holders": list(own), "line": top, "rows": rows}
+            if any(r["ok"] for r in rows if r["key"] != "none"):
+                return found
+        return found
 
     def _recheck(self, ps: list[dict], picks: list[dict]) -> list[dict]:
         """비교 대상도 같은 큰 표본으로 고르게 한다."""
@@ -877,7 +1019,7 @@ class Frontier:
         for p in every:
             for c in p["hard"]:
                 self.rejected[c] = self.rejected.get(c, 0) + 1
-        steps = lambda p: [{"year": fam.assumptions.base_year + a.year, "text": label(fam, a)} for a in p.actions if a.kind != "invest"]
+        steps = lambda p: [{"year": fam.assumptions.base_year + a.year, "text": label(fam, a)} for a in p.actions if a.kind != "invest"] + [{"year": None, "text": x} for x in heir_sales(fam, p)]
         good = [p for p in picks if not p["hard"] and not p["review"]]
         on = nondominated(np.array([aims(p["m"]) for p in good])) if good else []
         front = {p["id"] for p, k in zip(good, on) if k}
@@ -900,7 +1042,7 @@ class Frontier:
         return {"goals": GOALS, "shortfall": self.req.shortfall, "hold": base["m"], "chosen": {g: p["id"] if p else None for g, p in chosen.items()}, "stops": {e: {g: p["id"] if p else None for g, p in d.items()} for e, d in self.stops.items()},
                 "counts": {"made": len(every), "simulated": sum(p["m"] is not None for p in every), "feasible": sum(p["m"] is not None and not p["hard"] for p in every),
                            "review": sum(bool(p["review"]) and p["m"] is not None and not p["hard"] for p in every), "checked": sum(bool(p.get("checked")) for p in every)},
-                "rejected": self.rejected, "points": out, "compare": compare, "slice": slices, "rolling": rolling, "limits": self.limits,
+                "rejected": self.rejected, "points": out, "compare": compare, "slice": slices, "rolling": rolling, "limits": self.limits, "sales": self.sales, "gifts": self.gifts,
                 "lenses": {"eps": self.lenses["eps"], "names": LENSES, "picks": {k: p["id"] if p else None for k, p in self.lenses["picks"].items()}},
                 "search": {"label": "근사 최적해", "history": self.history, "late_gain": late, "converged": bool(late < .02), "seconds": {k: round(v, 1) for k, v in clock.items()},
                            "simulations": self.pool.count, "workers": self.pool.workers, "paths": {k: z[k] for k in ("low", "mid", "final")}, "seed": self.req.seed, "gap": None},
@@ -921,6 +1063,18 @@ def j_limit(w: World, n: int) -> list[dict]:
             cap = max(a.market_value * h.share * c.ltv - h.loan - h.deposit, 0)
             out.append({"asset": a.name, "asset_id": a.id, "owner": names[h.owner_id], "cap": cap, "approved": spread(got), "p_none": float((got < 1e6).mean()), "rate": a.loan_rate,
                         "chance": [{"share": x, "p": float((got >= cap * x - 1).mean())} for x in (.25, .5, .75, 1.0)] if cap > 0 else []})
+    return out
+
+
+def j_sale(w: World, aid: str, n: int) -> list[dict]:
+    """아무것도 하지 않다가 그해에 이 부동산 전부를 팔 때의 양도세. 소유자마다 계산해 더한다."""
+    s = Simulator(w.fam, w.market(n, 2), w.rb)
+    s._reset(HOLD)
+    a, out = s.x[aid], []
+    for t in range(s.T + 1):
+        s.t, s.year_gain, s.pending = t, {}, {}
+        tax = sum(s._cgt(a, i, s.units[a, i], s.mv(a), s.units[a, i] * s.mv(a) * s.sellc[a]) for i in range(s.nm) if s.units[a, i].any())
+        out.append({"year": w.fam.assumptions.base_year + t, "price": float(s.mv(a).mean()), "tax": float(np.mean(tax))})
     return out
 
 

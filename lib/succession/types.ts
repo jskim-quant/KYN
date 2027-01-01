@@ -41,7 +41,7 @@ export interface PlanRow {
   id: string; code: string; name: string; status: 'beneficial' | 'not_beneficial' | 'benchmark' | 'rejected';
   needs_expert: boolean; findings: Finding[]; metrics: Metrics;
   steps: { year: number; text: string; trigger: string | null }[];
-  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean; invest_weight?: number; dividend_payout?: number }; plan?: Record<string, unknown>;
+  config: { spouse_share: string; installment: boolean; bridge_loan: boolean; in_kind?: boolean; invest_weight?: number; dividend_payout?: number; sell_after?: { asset: string; name: string; years: number }[] }; plan?: Record<string, unknown>;
 }
 export interface Transaction {
   kind: string; year: number; from: string | null; to: string | null; asset: string | null; probability: number; rules: string[];
@@ -87,7 +87,7 @@ export interface PointMetrics {
 export interface Lever { gift: number; year: number | null; sale: number; equity: number; parent_share: number | null; lend: number; borrow: number; risky: number; payout: number }
 export interface StressRow { key: string; name: string; group: 'historical' | 'hypothetical' | 'combined'; note: string; applies: boolean; loss?: number; tax?: number; tax_saved?: number; wealth_gain?: number; short?: number; forced?: number; insolvent?: number; gap?: number }
 export interface FrontierPoint {
-  id: string; origin: string; x: Lever; m: PointMetrics; hard: string[]; review: string[]; checked: boolean; name?: string; steps?: { year: number; text: string }[]; advice?: string[]; pareto?: boolean;
+  id: string; origin: string; x: Lever; m: PointMetrics; hard: string[]; review: string[]; checked: boolean; name?: string; steps?: { year: number | null; text: string }[]; advice?: string[]; pareto?: boolean;
   detail?: {
     dist: Record<'wealth' | 'tax' | 'low_cash' | 'debt' | 'corp' | 'return', Spread>; hold_dist: Record<'wealth' | 'tax', Spread>; band: Record<Series, ({ year: number } & Q)[]>;
     joint: { names: string[]; corr: number[][]; bad_case: Record<string, { bad: number; usual: number }> };
@@ -99,7 +99,15 @@ export interface FrontierPoint {
   models?: { case: string; tax_saved: number; wealth_gain: number; se: number; short: number }[]; heat?: { estate: number; rate: number; tax_saved: number; wealth_gain: number; short: number }[];
 }
 type Picked = { id: string; tax: number; worst: number; wealth: number; tax_saved: number; wealth_gain: number; short: number; cvar99: number; se: Record<string, number>; hard: string[] } | null;
+/** 부동산 하나를 파는 때만 바꾼 비교. 세금은 그해 금액, 순자산은 지금 돈 가치다 */
+export interface SaleWay { key: string; tax: number; wealth: number; tax_saved: number; wealth_gain: number; short: number; forced: number; se: number; cgt: number; inheritance: number }
+export interface SaleTimes { asset: string; name: string; value: number; tax_value: number; basis: number; since: number; idle_land?: boolean; paths: number; years: { year: number; price: number; tax: number }[]; ways: SaleWay[] }
+export interface GiftWays {
+  base: string; years: number; corp: string; new: boolean; holders: string[]; line: number;
+  rows: { key: 'none' | 'person' | 'corp'; yearly: number; tax: number; wealth: number; short: number; gift: number; corporate: number; out: number; kept: number; se: number; ok: boolean }[];
+}
 export interface Frontier {
+  sales?: SaleTimes[]; gifts?: GiftWays | null;
   lenses?: { eps: number; names: Record<string, string>; picks: Record<string, string | null> };
   goals: Record<Goal, string>; shortfall: number; hold: PointMetrics; chosen: Record<Goal, string | null>; stops: Record<string, Record<Goal, string | null>>;
   counts: Record<'made' | 'simulated' | 'feasible' | 'review' | 'checked', number>; rejected: Record<string, number>; points: FrontierPoint[];

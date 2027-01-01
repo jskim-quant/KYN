@@ -19,6 +19,7 @@ import CorporateDesign from './CorporateDesign';
 import { Running } from './Finder';
 import Ask from './Ask';
 import BriefView from './BriefView';
+import { GiftWaysView, SaleTimesView } from '@/components/succession/Yearly';
 import { lensOptions } from '@/lib/succession/brief';
 import { usePlanner } from './Provider';
 import Recipients from './Recipients';
@@ -121,6 +122,11 @@ export default function StrategyStep() {
           <GenerationMap family={res.family} worth={after && then ? then : now} scale={scale} />
           <p className={s.note}>{then ? '오늘 가격으로 거래만 마쳤을 때예요. 상속은 넣지 않았어요.' : '가격 조건이 붙은 전략이라 실행 후 모습은 미리 알 수 없어요.'}</p>
         </section>
+
+        {front && <div className={r.root} style={{ padding: 0, maxWidth: 'none' }}>
+          {front.sales && front.sales.length > 0 && <SaleTimesView rows={front.sales} />}
+          {front.gifts && <GiftWaysView x={front.gifts} names={res.names} />}
+        </div>}
 
         <CorporateDesign r={res} onPick={pick} />
 

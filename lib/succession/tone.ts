@@ -15,6 +15,7 @@ const END: [RegExp, string][] = ([
   ['필요하다', '필요해요'], ['지원하지 않는다', '지원하지 않아요'], ['않는다', '않아요'], ['않았다', '않았어요'], ['않다', '않아요'], ['못한다', '못해요'], ['못했다', '못했어요'], ['없다', '없어요'], ['있다', '있어요'],
   ['빌려준다', '빌려줘요'], ['준다', '줄어요'], ['달라진다', '달라져요'], ['빠진다', '빠져요'], ['다르다', '달라요'], ['모자란다', '모자라요'], ['기다린다', '기다려요'], ['넘긴다', '넘겨요'], ['옮긴다', '옮겨요'], ['남는다', '남아요'], ['받는다', '받아요'],
   ['생긴다', '생겨요'], ['겹친다', '겹쳐요'], ['따른다', '따라요'], ['뺀다', '빼요'], ['뺐다', '뺐어요'], ['쓴다', '써요'], ['썼다', '썼어요'], ['푼다', '풀어요'], ['맞췄다', '맞췄어요'], ['묶었다', '묶었어요'], ['본다', '봐요'], ['크다', '커요'], ['적다', '적어요'], ['많다', '많아요'], ['높다', '높아요'],
+  ['붙는다', '붙어요'], ['낸다', '내요'], ['늘어난다', '늘어나요'],
   ['아니다', '아니에요'], ['된다', '돼요'], ['됐다', '됐어요'], ['한다', '해요'], ['했다', '했어요'], ['0이다', '0이에요'],
 ] as [string, string][]).map(([a, b]) => [new RegExp(`${a}(?=[.:]|$|\\s/)`, 'g'), b]);
 
@@ -35,6 +36,7 @@ export function atDeath(c?: PlanRow['config']): { short: string; text: string }[
   if (c.spouse_share === 'deduction_max') out.push({ short: '배우자는 공제 한도까지만 상속', text: '배우자는 세금이 공제되는 한도까지만 상속받고 나머지는 자녀가 받아요.' });
   if (c.bridge_loan) out.push({ short: '상속세는 담보대출로 내기', text: '현금이 모자라면 부동산을 팔기 전에 담보대출부터 받아 상속세를 내요.' });
   if (c.in_kind) out.push({ short: '상속세를 부동산으로 내기', text: '요건이 되면 상속세 일부를 부동산으로 내요(물납). 세무서 허가가 필요하고 거절될 수 있어요.' });
+  for (const x of c.sell_after ?? []) out.push({ short: `물려받은 뒤 ${x.name} 팔기`, text: x.years ? `${x.name}: 부모 세대가 살아 있는 동안은 팔지 않고, 물려받은 사람이 ${x.years}년 뒤에 함께 팔아요.` : `${x.name}: 부모 세대가 살아 있는 동안은 팔지 않고, 물려받은 사람들이 6개월 안에 함께 팔아요. 산 값이 상속 때 값으로 바뀌어 양도세가 거의 없고, 판 돈으로 상속세를 내요.` });
   if (!c.installment) out.push({ short: '상속세 한 번에 내기', text: '상속세를 나눠 내지 않고 한 번에 내요.' });
   return out;
 }
@@ -53,6 +55,8 @@ export function planName(p: PlanRow, detail: Record<string, Detail>, names: Reco
     const part = f && f < 0.995 ? ` ${Math.round(f * 100)}%` : '';
     const what = `${t.asset ? names[t.asset] ?? '' : ''}${part}`;
     switch (t.kind) {
+      case 'heir_sell': add(`h${t.asset}`, `물려받은 뒤 ${names[t.asset ?? ''] ?? ''} 팔기`); break;
+      case 'corp_gift': add('y', '현금 증여', n(t.to)); break;
       case 'sell': add(`s${t.asset}`, `${what} 팔기`); break;
       case 'gift_asset': case 'burdened_gift': add(`g${what}`, `${what} 증여`, n(t.to)); break;
       case 'gift_cash': add('c', '현금 증여', n(t.to)); break;

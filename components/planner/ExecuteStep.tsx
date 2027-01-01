@@ -65,8 +65,8 @@ export default function ExecuteStep() {
 
       {years.map((y) => (
         <section key={y} className={s.year}><time dateTime={String(y)}>{y}년</time><div>{firm.filter((t) => t.year === y).map((t) => <Item key={t.key} t={t} />)}</div></section>))}
-      {waits.length > 0 && <section className={s.year}><strong>조건부</strong><div>
-        <p style={{ margin: '0 0 16px' }}>{Array.from(new Set(x.plan.steps.map((q) => q.trigger).filter(Boolean))).join(' ')}에 실행해요.</p>
+      {waits.length > 0 && <section className={s.year}><strong>{waits.every((t) => t.tx.kind === 'heir_sell') ? '상속 뒤' : '조건부'}</strong><div>
+        <p style={{ margin: '0 0 16px' }}>{waits.every((t) => t.tx.kind === 'heir_sell') ? '부모 세대가 모두 떠나고 물려받은 뒤' : Array.from(new Set(x.plan.steps.map((q) => q.trigger).filter(Boolean))).join(' ')}에 실행해요.</p>
         {waits.map((t) => <Item key={t.key} t={t} />)}</div></section>}
 
       {info.length > 0 && <section className={s.section}><h2>꼭 지켜 주세요</h2><ul className={s.list}>{info.map((f) => <li key={f.message}>{soft(f.message)}{f.law && ` (${f.law})`}</li>)}</ul></section>}

@@ -6,7 +6,7 @@ export const pct = (v: number | null | undefined, digits = 0) => (v == null ? '-
 
 export const KIND_LABEL: Record<string, string> = {
   payment_in_kind: '물납',
-  gift_asset: '증여', burdened_gift: '부담부증여', gift_cash: '현금 증여', sell: '외부 매각', related_sale: '가족 간 매매',
+  gift_asset: '증여', burdened_gift: '부담부증여', gift_cash: '현금 증여', corp_gift: '법인에 현금 증여', heir_sell: '물려받은 뒤 매각', sell: '외부 매각', related_sale: '가족 간 매매',
   exchange: '교환', family_loan: '가족 대여', contribution: '법인 출자', capital_increase: '증자', contribute: '현물출자', capital_reduction: '주식 소각(감자)', merge: '합병', invest: '금융투자', borrow: '담보대출', repay: '대출 상환',
 };
 export const TAX_LABEL: Record<string, string> = {

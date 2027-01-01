@@ -358,7 +358,7 @@ class Family(Strict):
 
 
 ActionKind = Literal["gift_asset", "gift_cash", "sell", "related_sale", "exchange", "family_loan",
-                     "found_corp", "invest", "borrow", "repay", "capital_increase", "contribute", "capital_reduction", "merge"]
+                     "found_corp", "corp_gift", "invest", "borrow", "repay", "capital_increase", "contribute", "capital_reduction", "merge"]
 
 
 class Trigger(Strict):
@@ -375,6 +375,7 @@ class Action(Strict):
       capital_increase  target=법인, source=대표 청약자, shares=청약자별 납입금, price_ratio=발행가/평가액
       contribute        source의 자산을 target 법인에 현물출자하고 신주를 받는다. price_ratio는 위와 같다
       capital_reduction target=법인, source=주식을 소각할 주주(법인 자신이면 전 주주 균등), price_ratio=대가/평가액
+      corp_gift         source가 target 법인에 돈을 준다. 법인은 법인세를, 이익이 큰 주주는 증여세를 낸다
       merge             source=소멸법인, target=존속법인, price_ratio=실제 합병비율/공정비율
       repay             source가 asset_id에 걸린 은행 대출을 갚는다. amount가 0이면 예비비를 남기고 낼 수 있는 만큼
     법인 지분은 자산 id '법인id_EQ'로 가리킨다."""
@@ -394,6 +395,7 @@ class Action(Strict):
     other_asset_id: Optional[str] = None
     shares: dict[str, int] = Field({}, description="설립·증자 때 출자자별 납입금. 출자자는 구성원이나 법인")
     qualified: bool = Field(True, description="합병이 적격합병 요건을 갖춘다고 가정하는지. 1년 미만 법인은 자동으로 비적격")
+    repeat: int = Field(1, ge=1, le=40, description="year부터 해마다 몇 번 되풀이하는지. 현금 증여, 법인 증여, 투자에만 쓴다")
     trigger: Optional[Trigger] = None
 
 
@@ -408,4 +410,5 @@ class Plan(Strict):
     in_kind: bool = Field(False, description="요건이 되면 상속세를 부동산으로 낸다(물납)")
     dividend_payout: float = Field(0.0, ge=0, le=1)
     invest_weight: float = Field(1.0, ge=0, le=1, description="투자금 중 위험자산 비중. 나머지는 예금 금리로 굴린다")
+    sell_after: dict[str, int] = Field({}, description="부모 세대가 모두 사망해 물려받은 부동산을 몇 년 뒤에 파는지. 0이면 상속 뒤 6개월 안에 판다")
     note: str = ""

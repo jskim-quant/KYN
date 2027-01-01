@@ -28,7 +28,7 @@ from typing import Callable
 URL = "https://www.law.go.kr/lawmcp"
 SHORT = {"상증세법": "상속세 및 증여세법"}
 # 규칙에는 없지만 점검표와 질문하기에서 쓰는 조문
-EXTRA = {"상속세 및 증여세법": ["45", "47", "60", "61", "66"], "소득세법": ["94", "97", "104의3"], "국세기본법": ["14"], "민법": ["1112"]}
+EXTRA = {"상속세 및 증여세법": ["45", "47", "60", "61", "65", "66"], "소득세법": ["94", "97", "104의3"], "국세기본법": ["14"], "민법": ["1112"]}
 BASE = Path(__file__).parent / "rules" / "law_text.json"    # 규칙을 맞춰 볼 때 쓴 원문. git에 들어간다
 FRESH = Path(__file__).parent / "snapshots" / "law_text.json"  # 이 컴퓨터에서 마지막으로 받은 원문. git에 넣지 않는다
 ARTICLE = re.compile(r"제(\d+)조(?:의(\d+))?")

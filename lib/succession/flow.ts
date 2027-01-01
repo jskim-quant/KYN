@@ -11,7 +11,7 @@ export function waterfall(hold: Record<string, number>, plan: Record<string, num
 }
 
 export const FLOW = ['매매', '증여', '빌려주기·출자', '세금'];
-const GROUP: Record<string, number> = { related_sale: 0, sell: 0, exchange: 0, gift_asset: 1, burdened_gift: 1, gift_cash: 1, family_loan: 2, contribution: 2, capital_increase: 2, contribute: 2, borrow: 2, repay: 2 };
+const GROUP: Record<string, number> = { related_sale: 0, sell: 0, exchange: 0, gift_asset: 1, burdened_gift: 1, gift_cash: 1, corp_gift: 1, family_loan: 2, contribution: 2, capital_increase: 2, contribute: 2, borrow: 2, repay: 2 };
 export interface Flow { from: string; to: string; group: number; value: number }
 /** 거래를 사람 사이의 흐름으로 묶는다. 실행 확률을 곱한 평균 금액이다. */
 export function flows(tx: Transaction[], names: Record<string, string>): Flow[] {

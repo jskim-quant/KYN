@@ -133,7 +133,7 @@
   tax_type: gift
   law_name: 상속세 및 증여세법
   article_number: "제45조의5"
-  also: ["상속세 및 증여세법 시행령 제34조의5"]
+  also: ["상속세 및 증여세법 시행령 제34조의5", "상속세 및 증여세법 제43조·제4조의2", "상속세 및 증여세법 시행령 제32조의4"]
   effective_from: 2020-01-01
   source_url: https://www.law.go.kr/법령/상속세및증여세법
   validation_status: text_checked
@@ -195,6 +195,7 @@
   tax_type: cgt
   law_name: 소득세법
   article_number: "제95조, 제103조, 제104조(제5항 합산과 비교과세)"
+  also: ["소득세법 시행령 제163조", "상속세 및 증여세법 시행령 제49조"]
   effective_from: 2023-01-01
   source_url: https://www.law.go.kr/법령/소득세법
   validation_status: text_checked

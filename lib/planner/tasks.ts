@@ -8,6 +8,8 @@ const PREPARE: Record<string, string[]> = {
   gift_asset: ['시가를 증명할 감정평가 또는 최근 거래가', '증여계약서', '소유권 이전 등기'],
   burdened_gift: ['시가를 증명할 감정평가 또는 최근 거래가', '채무 인수를 적은 증여계약서', '은행의 채무자 변경 승낙', '받는 사람이 빚을 갚을 수 있다는 소득 자료'],
   gift_cash: ['계좌이체 기록', '증여계약서'],
+  corp_gift: ['증여계약서와 이사회 의사록', '법인 계좌로 이체한 기록', '법인세 신고 때 자산수증이익으로 넣기', '주주별 이익이 1년에 1억원 아래인지 계산한 표'],
+  heir_sell: ['상속재산 평가액을 정한 자료(감정평가나 매매계약서)', '상속등기', '공동상속인 전원의 매매 동의'],
   sell: ['매매계약서', '취득 때 계약서와 필요경비 영수증'],
   related_sale: ['시가를 증명할 감정평가', '매매계약서', '실제 대금 이체 기록과 자금출처'],
   exchange: ['두 자산의 감정평가', '교환계약서'],
@@ -42,16 +44,17 @@ export function dues(t: Transaction, names: Record<string, string>, f: Filing, d
   if (t.kind !== 'merge') {
     if (share) add('주식 양도세', t.cgt, nm(t.from), `거래한 반기 말일부터 ${f.share_cgt_months_after_half}개월`, date && monthsAfterHalfEnd(date, f.share_cgt_months_after_half));
     else if (t.kind === 'burdened_gift') add('양도세(넘긴 빚 부분)', t.cgt, nm(t.from), `증여한 달 말일부터 ${f.cgt_burdened_gift_months}개월`, m(f.cgt_burdened_gift_months));
-    else add('양도세', t.cgt, nm(t.from), `양도한 달 말일부터 ${f.cgt_months}개월`, m(f.cgt_months));
+    else add('양도세', t.cgt, t.kind === 'heir_sell' ? '상속받은 사람' : nm(t.from), `양도한 달 말일부터 ${f.cgt_months}개월`, m(f.cgt_months));
   } else add('합병 양도차익 법인세', t.cgt, nm(t.to), '법인세 신고 때 함께');
   add('취득세', t.acquisition_tax, nm(t.to), free ? `증여받은 달 말일부터 ${f.acquisition_gift_months}개월` : `취득한 날부터 ${f.acquisition_paid_days}일`,
     free ? m(f.acquisition_gift_months) : date && daysAfter(date, f.acquisition_paid_days));
-  add('의제배당 소득세', t.income_tax, '주주', '종합소득세 신고 때 함께');
+  if (t.kind === 'corp_gift') add('법인세', t.income_tax, nm(t.to), '법인세 신고 때 함께');
+  else add('의제배당 소득세', t.income_tax, '주주', '종합소득세 신고 때 함께');
   return out;
 }
 
 const VERB: Record<string, string> = {
-  gift_asset: '증여', burdened_gift: '빚과 함께 증여', gift_cash: '현금 증여', sell: '매각', related_sale: '매매', exchange: '교환', family_loan: '빌려주기', contribution: '출자',
+  gift_asset: '증여', burdened_gift: '빚과 함께 증여', gift_cash: '현금 증여', corp_gift: '현금 증여', heir_sell: '매각', sell: '매각', related_sale: '매매', exchange: '교환', family_loan: '빌려주기', contribution: '출자',
   capital_increase: '증자 납입', contribute: '현물출자', capital_reduction: '주식 소각', merge: '합병', borrow: '담보대출', repay: '대출 상환', invest: '금융투자',
 };
 /** 받침에 맞는 조사. 한글이 아니면 받침이 없는 것으로 본다. */
@@ -65,7 +68,8 @@ export function josa(word: string, pair: '이/가' | '을/를' | '은/는'): str
 
 export function title(t: Transaction, names: Record<string, string>): string {
   const n = (id: string | null) => (id ? names[id] ?? id : '외부');
-  const plain = ['merge', 'capital_increase', 'capital_reduction', 'contribution', 'gift_cash', 'family_loan', 'invest'].includes(t.kind);
+  const plain = ['merge', 'capital_increase', 'capital_reduction', 'contribution', 'gift_cash', 'corp_gift', 'family_loan', 'invest'].includes(t.kind);
+  if (t.kind === 'heir_sell') return `물려받은 뒤 ${names[t.asset ?? ''] ?? ''} 매각`;
   if (t.kind === 'sell' && t.fraction && t.fraction < 0.995) return `${n(t.from)} ${names[t.asset ?? ''] ?? ''} 매각 (공동소유자와 함께)`;
   const part = ['gift_asset', 'burdened_gift', 'related_sale'].includes(t.kind) && t.fraction && t.fraction < 0.995 ? `${Math.round(t.fraction * 100)}% 지분 ` : '';
   const what = t.asset && !plain ? `${names[t.asset] ?? t.asset} ${part}` : '';
@@ -81,7 +85,7 @@ export function tasks(s: Selection): Task[] {
   const out: Task[] = [];
   s.transactions.forEach((t) => {
     if (t.probability <= 0.005) return;
-    const waits = conditional && t.probability < 0.98;
+    const waits = (conditional && t.probability < 0.98) || t.kind === 'heir_sell';
     const base = `${t.kind}:${t.from}:${t.to}:${t.asset}${waits ? '' : `:${t.year}`}`;
     const same = out.find((x) => x.key === base && x.conditional && waits);
     if (same) { same.probability = Math.min(1, same.probability + t.probability); return; }

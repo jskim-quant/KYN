@@ -40,8 +40,9 @@ def income_tax(base: Array, p: dict, extra: float = 0.0) -> Array:
 
 
 def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_business: bool, steps: dict | None = None,
-                      basic_used: Array = 0.0) -> Array:
-    """토지·건물(주택 제외) 양도소득세 + 지방소득세. 주택은 home_gains_tax가 맡는다."""
+                      basic_used: Array = 0.0, rate_years: Array | None = None) -> Array:
+    """토지·건물(주택 제외) 양도소득세 + 지방소득세. 주택은 home_gains_tax가 맡는다.
+    rate_years는 단기 세율을 정하는 보유기간이다. 상속받은 자산은 피상속인이 취득한 날부터 센다(소득세법 제104조 제2항 제1호)."""
     c, nb = p["capital_gains"], p["non_business_land"]
     gain = np.maximum(np.asarray(gain, float), 0.0)
     years = np.floor(np.asarray(held_years, float))
@@ -55,7 +56,8 @@ def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_busin
     base = np.maximum(gain * (1 - ltd) - basic, 0.0)
     general = income_tax(base, p, extra)
     local = 1 + p["income_brackets"]["local_rate"]
-    short = np.where(years < 1, c["under_1y"], np.where(years < 2, c["under_2y"], 0.0)) * base * local
+    brief = years if rate_years is None else np.floor(np.asarray(rate_years, float))
+    short = np.where(brief < 1, c["under_1y"], np.where(brief < 2, c["under_2y"], 0.0)) * base * local
     out = np.maximum(general, short)
     if steps is not None:
         steps.update(gain=gain, exempt=0.0, relief=gain * ltd, basic=basic, base=base, surcharge=extra, tax=out, short=short > general)
@@ -63,7 +65,7 @@ def capital_gains_tax(gain: Array, held_years: Array, p: dict, *, land_non_busin
 
 
 def home_gains_tax(gain: Array, price: Array, part: Array, held: Array, resided: Array, homes: Array, regulated: bool, p: dict,
-                   steps: dict | None = None, basic_used: Array = 0.0) -> Array:
+                   steps: dict | None = None, basic_used: Array = 0.0, rate_years: Array | None = None) -> Array:
     """주택 양도소득세 + 지방소득세. price는 주택 전체 가격, part는 파는 지분, homes는 1세대의 주택 수."""
     h = p["housing_cgt"]
     gain, price = np.maximum(np.asarray(gain, float), 0.0), np.maximum(np.asarray(price, float), 1.0)
@@ -84,7 +86,8 @@ def home_gains_tax(gain: Array, price: Array, part: Array, held: Array, resided:
     base = np.maximum(taxable - relief - basic, 0.0)
     b = p["income_brackets"]
     general = progressive(base, b["lower"], b["rate"]) + base * extra
-    short = np.where(y < 1, h["under_1y"], np.where(y < 2, h["under_2y"], 0.0)) * base
+    brief = y if rate_years is None else np.floor(np.asarray(rate_years, float))
+    short = np.where(brief < 1, h["under_1y"], np.where(brief < 2, h["under_2y"], 0.0)) * base
     out = np.maximum(general, short) * (1 + b["local_rate"])
     if steps is not None:
         steps.update(gain=gain, exempt=gain - taxable, relief=relief, basic=basic, base=base, surcharge=extra, tax=out, short=short > general)

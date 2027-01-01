@@ -1,0 +1,7 @@
+.why { margin: 8px 0 16px; line-height: 1.65; max-width: 68ch; }
+.best td { font-weight: 700; }
+.bars { list-style: none; margin: 12px 0; padding: 0; }
+.bars li { display: grid; grid-template-columns: 64px 1fr 72px; gap: 12px; align-items: center; min-height: 28px; font-variant-numeric: tabular-nums; }
+.bars i { display: block; height: 12px; }
+.bars b { display: block; height: 100%; background: #A97C1E; }
+.bars em { font-style: normal; text-align: right; }

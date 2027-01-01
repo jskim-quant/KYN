@@ -30,7 +30,7 @@ function PointCard({ r, p, eps, onPick }: { r: Analysis; p: FrontierPoint; eps: 
         <div><dt>돈이 모자랄 확률</dt><dd>{p1(m.short)}</dd><small>빚을 못 갚을 확률 {p1(m.insolvent)}</small></div>
         <div><dt>최악 1%의 평균 손실</dt><dd>{loss(m.cvar99)}</dd><small>CVaR 99%</small></div>
       </dl>
-      {p.steps && p.steps.length > 0 && !full && <ol className={s.steps}>{p.steps.map((x, i) => <li key={i}><time>{x.year}년</time><div>{x.text}</div></li>)}</ol>}
+      {p.steps && p.steps.length > 0 && !full && <ol className={s.steps}>{p.steps.map((x, i) => <li key={i}><time>{x.year ? `${x.year}년` : '상속 뒤'}</time><div>{x.text}</div></li>)}</ol>}
       {full && <button type="button" className={s.plain} onClick={() => onPick(p.id)}>이 방법 자세히 보기</button>}
     </div>);
 }

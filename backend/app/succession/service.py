@@ -36,6 +36,8 @@ RULES_BY_KIND = {
     "merge": ["merger", "merger_gift", "merger_acquisition", "unlisted_share_valuation"],
     "inheritance": ["inh_gift_brackets", "inheritance_deduction", "prior_gift_addback", "rapid_reinheritance", "installment", "family_business", "cohabiting_home"],
     "payment_in_kind": ["payment_in_kind"],
+    "corp_gift": ["corporate_income", "specific_corporation", "prior_gift_addback"],
+    "heir_sell": ["capital_gains", "non_business_land", "income_brackets"],
     "borrow": [], "repay": [], "invest": ["financial_income"],
 }
 LIMITATIONS = [
@@ -45,6 +47,8 @@ LIMITATIONS = [
     "자본거래의 평가는 보충적 평가액을 쓴다. 실제 신고에는 감정·유사매매 가액이 우선할 수 있다.",
     "가업상속공제와 동거주택공제는 사용자가 요건을 갖췄다고 입력한 경우에만 적용하고, 공제 뒤 사후관리 위반으로 추징되는 세금은 계산하지 않는다.",
     "물납은 요건이 맞으면 허가된다고 가정한다. 실제로는 세무서장이 거절할 수 있다.",
+    "물려받은 뒤 파는 계획은 공동상속인이 모두 동의하고 6개월 안에 시가로 팔린다고 가정한다. 비사업용 토지 판정의 상속 예외(5년 안 양도 등)는 반영하지 않아 그만큼 세금이 많게 나올 수 있다.",
+    "법인에 해마다 주는 돈은 법인세, 주주별 1억원 기준, 5년 안 상속재산 합산을 계산한다. 나눠 준 것을 하나로 보는 과세와 주식 평가에 미치는 영향은 계산하지 않는다.",
     "주택을 가족끼리 사고파는 거래, 일시적 2주택·상속주택 특례, 1주택 재산세 특례세율은 계산하지 않는다.",
     "공익법인·재단 출연은 계산하지 않아 비교에 들어 있지 않다.",
     "보유세는 입력값이 있으면 그 값을, 없으면 공시가격으로 재산세와 종합부동산세를 계산한다. 공시가격은 시장가격과 같은 비율로 변한다고 가정하고 세부담 상한은 반영하지 않는다.",
@@ -150,7 +154,8 @@ def _row(e: Evaluated, fam: Family, worth: dict) -> dict:
             "steps": [{"year": fam.assumptions.base_year + a.year, "text": label(fam, a),
                        "trigger": _trigger(fam, a)} for a in e.plan.actions],
             "plan": e.plan.model_dump(mode="json"), "config": {"spouse_share": e.plan.spouse_share, "installment": e.plan.installment, "bridge_loan": e.plan.bridge_loan, "in_kind": e.plan.in_kind,
-                                                                           "invest_weight": e.plan.invest_weight, "dividend_payout": e.plan.dividend_payout}}
+                                                                           "invest_weight": e.plan.invest_weight, "dividend_payout": e.plan.dividend_payout,
+                                                                           "sell_after": [{"asset": k, "name": next(a.name for a in fam.assets if a.id == k), "years": v} for k, v in e.plan.sell_after.items()]}}
 
 
 def _trigger(fam: Family, a) -> Optional[str]:
@@ -240,7 +245,7 @@ def _today(fam: Family, rb: RuleBook, plan: Plan) -> tuple[Optional[dict], list[
     """오늘 가격 그대로 계획한 거래만 했을 때 (개인별 순자산, 거래별 세금 계산 과정). 가격 조건이 붙은 계획은 정할 수 없어 비운다."""
     if any(a.trigger for a in plan.actions):
         return None, []
-    one = _still(fam, max((a.year for a in plan.actions), default=0) + 1)
+    one = _still(fam, max((a.year + a.repeat - 1 for a in plan.actions), default=0) + 1)
     sim = Simulator(one, build_market(one, 2, 7), rb, explain=True)
     worth = sim.run(plan).worth_after
     return worth, [x for x in sim.steps if x["kind"] != "inheritance"]

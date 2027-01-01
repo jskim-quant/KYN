@@ -41,7 +41,7 @@ def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CO
         return [Finding("reject", "UNKNOWN_PARTY", "등록되지 않은 거래 당사자다")]
     if act.source == act.target and act.kind != "capital_reduction":
         return [Finding("reject", "SELF_DEAL", "자기 자신과의 거래다")]
-    needs_target = act.kind in {"gift_asset", "gift_cash", "related_sale", "exchange", "family_loan"} | CAPITAL
+    needs_target = act.kind in {"gift_asset", "gift_cash", "related_sale", "exchange", "family_loan", "corp_gift"} | CAPITAL
     if needs_target and not act.target:
         return [Finding("reject", "NO_TARGET", "거래 상대방이 없다")]
     if act.kind in CAPITAL:
@@ -52,6 +52,14 @@ def check_action(fam: Family, act: Action, corps: frozenset[str] = frozenset({CO
         return [Finding("reject", "CORP_LENDING", "법인이 가족이나 다른 법인에 빌려주는 거래(가지급금)는 인정이자 과세를 계산하지 않아 지원하지 않는다", "법인세법 제52조, 제28조")]
     if act.kind in {"gift_asset", "gift_cash"} and corps & {act.source, act.target}:
         return [Finding("reject", "CORP_GIFT", "법인과의 증여는 지원하지 않는다", "법인세법 자산수증이익")]
+    if act.repeat > 1 and act.kind not in {"gift_cash", "corp_gift", "invest"}:
+        return [Finding("reject", "REPEAT", "해마다 되풀이하는 것은 현금 증여, 법인 증여, 투자만 된다")]
+    if act.kind == "corp_gift":
+        if act.target not in corps or act.source not in members:
+            return [Finding("reject", "NOT_A_CORP", "가족이 법인에 주는 거래만 계산한다")]
+        add("expert_review", "CORP_GIFT_TAX", "법인에 그냥 준 돈에는 법인세가 붙고, 주주 몫의 이익이 1년에 1억원 이상이면 증여세도 붙는다. 기준 아래로 해마다 나누는 것이 하나의 증여로 보일 수 있다", "상증세법 제45조의5, 제43조, 국세기본법 제14조")
+    if act.kind == "gift_cash" and act.repeat > 1:
+        add("info", "ANNUITY", "해마다 줄 돈을 미리 약정하면 받을 돈 전부를 한 번에 증여한 것으로 평가할 수 있다. 해마다 따로 정하고 이체한다", "상증세법 제65조")
     for aid in filter(None, (act.asset_id, act.other_asset_id)):
         a = assets.get(aid)
         if a is None:
@@ -169,13 +177,24 @@ def check_plan(fam: Family, plan: Plan) -> list[Finding]:
     loans = [(a.source, a.target) for a in plan.actions if a.kind == "family_loan"]
     if any((t, s) in loans for s, t in loans):
         out.append(Finding("reject", "CIRCULAR_LOAN", "서로 돈을 빌려주는 순환 대여다", "국세기본법 제14조"))
+    estate = {a.id: a for a in fam.assets if a.is_real_estate}
+    for aid, wait in plan.sell_after.items():
+        a = estate.get(aid)
+        if a is None or wait < 0 or any(h.owner_id not in {m.id for m in fam.members} for h in a.holdings):
+            out.append(Finding("reject", "HEIR_SALE", f"{aid}: 가족이 직접 가진 부동산만 물려받은 뒤 팔 수 있다"))
+        elif a.no_sale:
+            out.append(Finding("reject", "PROTECTED_SALE", f"{a.name}: 사용자가 매각을 금지했다"))
+        elif wait == 0:
+            out.append(Finding("info", "HEIR_SALE_SOON", f"{a.name}: 상속 뒤 6개월 안에 팔면 판 값이 상속재산의 시가가 된다. 양도차익은 거의 없지만 상속세를 시가로 낸다", "상증세법 시행령 제49조, 소득세법 시행령 제163조 제9항"))
+        else:
+            out.append(Finding("info", "HEIR_SALE_LATER", f"{a.name}: 상속받은 사람의 취득가액은 상속 때 평가액이다. 평가를 낮게 받으면 상속세는 줄고 팔 때 양도세가 늘어난다", "소득세법 시행령 제163조 제9항"))
     years = fam.assumptions
     for g in plan.actions:
         for s in plan.actions:
             if g.kind == "gift_asset" and s.kind == "sell" and g.asset_id == s.asset_id and g.target == s.source \
                     and 0 <= s.year - g.year < 10:
                 out.append(Finding("info", "CARRYOVER", "증여 후 10년 안에 팔면 증여자의 취득가액으로 양도세를 계산한다", "소득세법 제97조의2"))
-    if years.horizon < max([a.year for a in plan.actions], default=0):
+    if years.horizon < max([a.year + a.repeat - 1 for a in plan.actions], default=0):
         out.append(Finding("reject", "BEYOND_HORIZON", "분석 기간 이후의 거래다"))
     uniq = {(f.level, f.code, f.message): f for f in out}
     return list(uniq.values())
@@ -214,6 +233,11 @@ def check_result(plan: Plan, r: Result, bench: Result) -> list[Finding]:
             p = [x["probability"] for x in r.log if x["t"] == a.year and x["kind"] == a.kind and x["to"] == a.target]
         if r.log and a.kind != "found_corp" and max(p, default=0) < min(MIN_EXECUTION, .9 * _alive(r, a)):
             out.append(Finding("reject", "UNFUNDED", f"{a.year}년 차 {a.kind}: 자금이나 소유 지분이 모자라 실행되지 않는 경로가 많다"))
+        if a.repeat > 1 and a.amount and r.log:  # 해마다 주기로 한 돈이 처음 몇 해부터 떨어지면 할 수 있는 계획이 아니다
+            n = min(a.repeat, 5)
+            paid = sum(x["probability"] * x["market_value"] for x in r.log if a.year <= x["t"] < a.year + n and x["from"] == a.source and x["to"] == a.target and x["kind"] == a.kind)
+            if paid < .7 * n * a.amount * min(1, _alive(r, a)):
+                out.append(Finding("reject", "UNFUNDED", f"{a.year}년 차부터 해마다 줄 돈이 모자라 처음 {n}년도 채우지 못한다"))
     for y in sorted({a.year for a in planned}):
         extra = r.short_by_year[y:y + 6] - bench.short_by_year[y:y + 6]
         if extra.max() > .1:

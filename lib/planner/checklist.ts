@@ -15,10 +15,12 @@ const DEAL: Record<string, [string, string, string?][]> = {
   corporation: [['법인을 쓰는 이유와 주주 이익', '세금 말고도 사업 목적이 있는지, 주주에게 넘어간 이익이 증여로 과세되는지 봐요.', '상속세 및 증여세법 제45조의5']],
   shares: [['비상장주식 평가', '순자산과 순손익으로 계산한 주식 가치가 맞는지 봐요.', '상속세 및 증여세법 제63조']],
   merge: [['합병 요건', '적격합병 요건과 사후관리, 합병비율을 확인해요.', '법인세법 제44조']],
+  corp_gift: [['법인에 주는 돈과 주주 이익', '주주마다 1년 이익이 1억원 아래인지, 해마다 나눠 주는 것이 하나의 증여로 보이지 않는지 봐요.', '상속세 및 증여세법 제45조의5, 제43조']],
+  heir_sell: [['상속재산 평가와 파는 때', '상속 뒤 6개월 안에 팔면 판 값이 평가액이 돼요. 더 늦게 팔면 평가액과 판 값의 차이에 양도세가 붙어요.', '소득세법 시행령 제163조 제9항']],
   sell: [['취득가액과 필요경비', '취득 때 계약서가 없으면 양도세가 달라져요.', '소득세법 제97조']],
 };
 const GROUPS: Record<string, string[]> = {
-  gift_asset: ['value', 'gift'], burdened_gift: ['value', 'gift', 'burdened_gift'], gift_cash: ['gift'], related_sale: ['value', 'related_sale', 'sell'], exchange: ['value'], sell: ['sell'],
+  gift_asset: ['value', 'gift'], burdened_gift: ['value', 'gift', 'burdened_gift'], gift_cash: ['gift'], corp_gift: ['corp_gift', 'corporation'], heir_sell: ['value', 'heir_sell'], related_sale: ['value', 'related_sale', 'sell'], exchange: ['value'], sell: ['sell'],
   family_loan: ['family_loan'], contribution: ['corporation'], capital_increase: ['corporation', 'shares'], contribute: ['corporation', 'shares', 'value'], capital_reduction: ['shares'], merge: ['merge', 'shares'],
 };
 
